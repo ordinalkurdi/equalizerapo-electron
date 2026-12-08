@@ -147,19 +147,8 @@ button { font: inherit; color: inherit; }
 .menu-item.current:hover { color: #10180a; }
 .menu-sep { height: 1px; background: #3d4449; margin: 2px 0; }
 
-/* ---- equalizer block ---- */
-.eq { padding: 6px 6px 2px; flex: none; }
-.eq-top { display: flex; gap: 8px; }
-.eq-graph { flex: 1; height: 94px; background: #41484e; border: 1px solid #343b40; min-width: 0; }
-.eq-grid { stroke: #4d565d; stroke-width: 0.6; }
-.eq-curve { fill: none; stroke: #f0f3f5; stroke-width: 1.6; }
-.eq-faders { display: flex; gap: 6px; width: 64px; padding: 0 4px; }
-.eq-bottom { display: flex; justify-content: space-between; align-items: flex-end; padding: 8px 2px 4px; }
-.eq-label { color: #8b949b; font-size: 14px; }
-.eq-knobs { display: flex; flex-direction: column; gap: 6px; }
-.eq-knobrow { display: flex; align-items: center; gap: 8px; }
-.eq-sym { width: 12px; color: #8b949b; text-align: center; font-size: 11px; }
 
+.fl-listen-label { padding: 8px 8px 0; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; flex: none; }
 .fl-bottomrow { display: flex; align-items: center; gap: 6px; padding: 3px 6px; flex: none; }
 .fl-configbtn { margin: 6px; height: 20px; background: #3d4449; border: 1px solid var(--edge); border-radius: 2px; cursor: pointer; flex: none; }
 .fl-configbtn:hover:not(:disabled) { background: #4b535a; }

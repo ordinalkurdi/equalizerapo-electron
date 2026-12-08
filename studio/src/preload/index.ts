@@ -13,6 +13,7 @@ const api: StudioApi = {
   devices: () => ipcRenderer.invoke('devices'),
   status: () => ipcRenderer.invoke('status'),
   assign: (s) => ipcRenderer.invoke('assign', s),
+  listen: (s) => ipcRenderer.invoke('listen', s),
   release: (id) => ipcRenderer.invoke('release', id),
   presets: () => ipcRenderer.invoke('presets'),
   savePreset: (n, s) => ipcRenderer.invoke('preset:save', n, s),
@@ -24,7 +25,6 @@ const api: StudioApi = {
   onLevels: (cb) => on('levels', cb),
   onStatus: (cb) => on('status', cb),
   onMessage: (cb) => on('message', cb),
-  onAssigned: (cb) => on('assigned', cb),
   onPanelState: (cb) => on('panel:state', cb),
   onPanelClosed: (cb) => on('panel:closed', cb)
 }

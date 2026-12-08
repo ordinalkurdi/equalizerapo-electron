@@ -25,28 +25,16 @@ export type Slot = { enabled: boolean } & (
   | { type: 'custom'; line: string }
 )
 
-/** One band of the built-in 3 band channel equalizer (low shelf / mid peak / high shelf) */
-export interface EqBand {
-  gain: number // dB
-  freq: number // Hz
-  q: number
-}
-
-export interface ChannelEq {
-  low: EqBand
-  mid: EqBand
-  high: EqBand
-}
-
-/** One strip = one virtual device ("<original> (Changed)") */
+/** One strip = one real device (output or microphone) with its effect chain */
 export interface Strip {
   id: string
-  name: string // name of the virtual device
-  customName: boolean // false: name follows "<original> (Changed)"
+  name: string // label of the strip
+  customName: boolean // false: the label follows the device name
   kind: Kind
-  physicalId: string // real device behind it ('' = none chosen yet)
+  physicalId: string // the real device the effects are applied to ('' = none chosen yet)
   physicalName: string
-  virtualId: string // endpoint id of the driver device assigned to this strip
+  listenId: string // output device to listen on ('' = off)
+  listenName: string
   preset: string
   volumeDb: number
   muted: boolean
@@ -57,8 +45,6 @@ export interface Strip {
   mono: boolean // mix to mono
   delayMs: number
   delayOn: boolean
-  latencyMs: number // buffer of the audio stream (engine)
-  eq: ChannelEq
   slots: Slot[]
 }
 
@@ -70,18 +56,11 @@ export interface PhysicalDevice {
 
 export interface EngineStatus {
   engine: 'native' | 'mock'
-  driverInstalled: boolean
-  poolTotal: number
-  poolFree: number
   message: string // '' = fine
 }
 
 export interface AssignResult {
   ok: boolean
-  virtualId?: string
-  renamed?: boolean
-  /** microphone: the effects are applied directly to the real device (APO), there is no virtual device */
-  apo?: boolean
   error?: string
 }
 
@@ -96,7 +75,10 @@ export interface StudioApi {
   saveState(state: AppState): Promise<void>
   devices(): Promise<PhysicalDevice[]>
   status(): Promise<EngineStatus>
+  /** applies the strip to its device: installs the Equalizer APO there (administrator prompt on first use) */
   assign(strip: Strip): Promise<AssignResult>
+  /** starts / stops listening to the strip on its listen output */
+  listen(strip: Strip): Promise<AssignResult>
   release(stripId: string): Promise<void>
   presets(): Promise<string[]>
   savePreset(name: string, strip: Strip): Promise<boolean>
@@ -109,7 +91,6 @@ export interface StudioApi {
   onLevels(cb: (levels: Record<string, number>) => void): () => void
   onStatus(cb: (status: EngineStatus) => void): () => void
   onMessage(cb: (text: string) => void): () => void
-  onAssigned(cb: (stripId: string, virtualId: string) => void): () => void
   /** the plug-in changed a parameter in its panel: new options string for the slot (ChunkData ...) */
   onPanelState(cb: (stripId: string, slot: number, extra: string) => void): () => void
   onPanelClosed(cb: (stripId: string, slot: number) => void): () => void

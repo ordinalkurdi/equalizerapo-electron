@@ -1,8 +1,7 @@
 import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
-import type { ChannelEq, PhysicalDevice, Slot, Strip } from '../../../shared/types'
+import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
 import { stripToConfig } from '../../../shared/configWriter'
-import { EqSection } from './EqSection'
 import { Icon } from './Icons'
 import { NumField } from './NumField'
 import { SlotRow } from './SlotRow'
@@ -14,12 +13,10 @@ interface Props {
   openPanels: Set<string>
   onChooseDevice: (device: PhysicalDevice | null) => void
   onSlotChange: (index: number, slot: Slot) => void
-  onEqChange: (eq: ChannelEq) => void
+  onChooseListen: (device: PhysicalDevice | null) => void
   onPatch: (patch: Partial<Strip>) => void
   onOpenPanel: (index: number) => void
 }
-
-const LATENCIES = [10, 20, 40, 80, 160, 320]
 
 export function FlRightPanel(p: Props): ReactElement {
   const { strip } = p
@@ -61,17 +58,17 @@ export function FlRightPanel(p: Props): ReactElement {
             disabled={!strip}
             value={strip?.physicalId ?? ''}
             onChange={(e) => p.onChooseDevice(p.devices.find((d) => d.id === e.target.value) ?? null)}
-            title="Choose the real device. An output creates a virtual output device, an input a virtual input device."
+            title="Choose the device the effects are applied to (a playback device or a microphone)"
           >
             <option value="">(none)</option>
-            <optgroup label="Outputs - creates a virtual output device">
+            <optgroup label="Playback devices">
               {outputs.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
                 </option>
               ))}
             </optgroup>
-            <optgroup label="Inputs - creates a virtual input device">
+            <optgroup label="Microphones">
               {inputs.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -111,29 +108,26 @@ export function FlRightPanel(p: Props): ReactElement {
         ))}
       </div>
 
-      {strip && <EqSection eq={strip.eq} onChange={p.onEqChange} />}
-
-      <div className="fl-bottomrow">
-        <span className="fl-roundbtn big static">
-          <Icon name="clock" size={13} />
-        </span>
-        <div className="fl-select grow">
-          <select disabled={!strip} value={strip?.latencyMs ?? 40} onChange={(e) => p.onPatch({ latencyMs: +e.target.value })} title="Latency of the audio stream: lower = faster, higher = safer">
-            {LATENCIES.map((l) => (
-              <option key={l} value={l}>
-                {l === 40 ? '40 ms (default)' : `${l} ms`}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      <div className="fl-listen-label">Listen</div>
       <div className="fl-bottomrow">
         <span className="fl-roundbtn big static">
           <Icon name="out" size={13} />
         </span>
         <div className="fl-select grow">
-          <select disabled value="v" title="The virtual device that applications can use">
-            <option value="v">{strip && strip.physicalId ? strip.name : '(none)'}</option>
+          <select
+            disabled={!strip || !strip.physicalId}
+            value={strip?.listenId ?? ''}
+            onChange={(e) => p.onChooseListen(outputs.find((d) => d.id === e.target.value) ?? null)}
+            title="Play the sound of this device with its effects on an output of your choice, to listen to it"
+          >
+            <option value="">(off)</option>
+            {outputs
+              .filter((d) => !(strip?.kind === 'output' && d.id === strip.physicalId))
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
           </select>
         </div>
       </div>

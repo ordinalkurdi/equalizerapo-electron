@@ -81,18 +81,14 @@ describe('channel controls', () => {
     s.pan = -0.25
     expect(stripToConfig(s)).toContain('Copy: L=1*L R=0.75*R')
   })
-  it('delay and the 3 band equalizer', () => {
+  it('delay can be switched off', () => {
     const s = newStrip(0, 'a')
     s.delayMs = 12.5
-    s.eq.low.gain = 4
-    s.eq.high = { gain: -3, freq: 9000, q: 0.7 }
-    let t = stripToConfig(s)
-    expect(t).toContain('Delay: 12.5 ms')
-    expect(t).toContain('Filter: ON LS Fc 120 Hz Gain 4 dB Q 0.7')
-    expect(t).toContain('Filter: ON HS Fc 9000 Hz Gain -3 dB Q 0.7')
-    expect(t).not.toContain('ON PK') // flat mid band writes nothing
+    expect(stripToConfig(s)).toContain('Delay: 12.5 ms')
     s.delayOn = false
-    t = stripToConfig(s)
-    expect(t).not.toContain('Delay:')
+    expect(stripToConfig(s)).not.toContain('Delay:')
+    s.delayOn = true
+    s.delayMs = 0
+    expect(stripToConfig(s)).not.toContain('Delay:')
   })
 })

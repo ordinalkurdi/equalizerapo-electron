@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events'
 import type { PhysicalDevice } from '../../shared/types'
-import type { ApoStatus, Engine, PoolEndpoint, StartOptions } from './Engine'
+import type { ApoStatus, Engine, ListenOptions } from './Engine'
 
-/** Fake devices and moving meters: for developing the UI without Windows / the driver */
+/** Fake devices and moving meters: for developing the UI without Windows */
 export class MockEngine extends EventEmitter implements Engine {
   readonly kind = 'mock' as const
-  private running = new Map<string, number>()
+  private listening = new Set<string>()
+  private apoDevices = new Map<string, string>() // endpointId -> config dir
   private timer: NodeJS.Timeout
   private t = 0
 
@@ -15,7 +16,7 @@ export class MockEngine extends EventEmitter implements Engine {
       this.t += 0.05
       const levels: Record<string, number> = {}
       let i = 0
-      for (const id of this.running.keys()) {
+      for (const id of this.listening) {
         const v = 0.45 + 0.35 * Math.sin(this.t * (2 + i)) * Math.sin(this.t * 0.7 + i) + 0.1 * Math.random()
         levels[id] = Math.max(0, Math.min(1, v))
         i++
@@ -34,21 +35,6 @@ export class MockEngine extends EventEmitter implements Engine {
     ]
   }
 
-  async pool(): Promise<PoolEndpoint[]> {
-    return Array.from({ length: 8 }, (_, i) => ({ id: `mock-vad-${i + 1}`, name: `Equalizer APO Output ${i + 1}` }))
-  }
-
-  async start(o: StartOptions): Promise<{ renamed: boolean }> {
-    this.running.set(o.stripId, 1)
-    return { renamed: false }
-  }
-
-  async stop(stripId: string): Promise<void> {
-    this.running.delete(stripId)
-  }
-
-  private apoDevices = new Map<string, string>() // endpointId -> config dir
-
   async apoStatus(endpointId: string): Promise<ApoStatus> {
     return { registered: true, audioDgOk: true, installed: this.apoDevices.has(endpointId), configPath: this.apoDevices.get(endpointId) ?? '' }
   }
@@ -59,6 +45,15 @@ export class MockEngine extends EventEmitter implements Engine {
 
   async apoUninstall(endpointId: string): Promise<void> {
     this.apoDevices.delete(endpointId)
+  }
+
+  async listen(o: ListenOptions): Promise<void> {
+    if (!o.sourceIsCapture && o.sourceId === o.targetId) throw new Error('Choose a different output than the device itself (that would feed back).')
+    this.listening.add(o.stripId)
+  }
+
+  async unlisten(stripId: string): Promise<void> {
+    this.listening.delete(stripId)
   }
 
   async openPanel(stripId: string, slot: number, library: string): Promise<void> {

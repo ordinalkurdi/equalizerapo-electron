@@ -2,7 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
 import type { PhysicalDevice } from '../../shared/types'
-import type { ApoStatus, Engine, PoolEndpoint, StartOptions } from './Engine'
+import type { ApoStatus, Engine, ListenOptions } from './Engine'
 
 interface Pending {
   resolve: (v: any) => void
@@ -78,17 +78,12 @@ export class NativeEngine extends EventEmitter implements Engine {
     return (await this.request('devices')).devices as PhysicalDevice[]
   }
 
-  async pool(): Promise<PoolEndpoint[]> {
-    return (await this.request('pool')).pool as PoolEndpoint[]
+  async listen(o: ListenOptions): Promise<void> {
+    await this.request('listen', o.stripId, o.sourceId, o.sourceIsCapture ? '1' : '0', o.targetId)
   }
 
-  async start(o: StartOptions): Promise<{ renamed: boolean }> {
-    const r = await this.request('start', o.stripId, o.virtualId, o.physicalId, o.configPath, o.physicalName, o.virtualName, String(o.latencyMs))
-    return { renamed: !!r.renamed }
-  }
-
-  async stop(stripId: string): Promise<void> {
-    await this.request('stop', stripId)
+  async unlisten(stripId: string): Promise<void> {
+    await this.request('unlisten', stripId)
   }
 
   async apoStatus(endpointId: string): Promise<ApoStatus> {

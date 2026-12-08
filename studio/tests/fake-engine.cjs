@@ -5,23 +5,23 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 rl.on('line', (line) => {
   const [id, cmd, ...a] = line.split('\t')
   const n = Number(id)
-  if (cmd === 'devices') out({ id: n, ok: true, devices: [{ id: 'o1', name: 'Speakers', kind: 'output' }, { id: 'drv1', name: 'Equalizer APO Output 1', kind: 'output' }, { id: 'i1', name: 'Mic', kind: 'input' }] })
-  else if (cmd === 'pool') out({ id: n, ok: true, pool: [{ id: 'drv1', name: 'Equalizer APO Output 1' }, { id: 'drv2', name: 'Renamed device (Changed)' }] })
-  else if (cmd === 'start') {
-    if (a[1] === 'bad') return out({ id: n, ok: false, error: 'Virtual device not found' })
-    out({ id: n, ok: true, renamed: true })
+  if (cmd === 'devices') out({ id: n, ok: true, devices: [{ id: 'o1', name: 'Speakers', kind: 'output' }, { id: 'o2', name: 'Headphones', kind: 'output' }, { id: 'i1', name: 'Mic', kind: 'input' }] })
+  else if (cmd === 'apostatus') out({ id: n, ok: true, registered: true, audioDgOk: true, installed: a[0] === 'installed', configPath: 'C:\\cfg' })
+  else if (cmd === 'apoinstall') out(a[0] === 'refused' ? { id: n, ok: false, error: 'Administrator permission is needed' } : { id: n, ok: true })
+  else if (cmd === 'apouninstall') out({ id: n, ok: true })
+  else if (cmd === 'listen') {
+    // listen <stripId> <sourceId> <sourceIsCapture> <targetId>
+    if (a[1] === a[3] && a[2] === '0') return out({ id: n, ok: false, error: 'Choose a different output than the device itself (that would feed back).' })
+    out({ id: n, ok: true })
     out({ event: 'levels', v: { [a[0]]: 0.5 } })
     if (a[0] === 'lost-me') out({ event: 'lost', stripId: a[0] })
-  } else if (cmd === 'panel') {
+  } else if (cmd === 'unlisten') out({ id: n, ok: true })
+  else if (cmd === 'panel') {
     if (!a[2]) return out({ id: n, ok: false, error: 'No plug-in file selected.' })
     out({ id: n, ok: true })
     out({ event: 'panel', stripId: a[0], slot: Number(a[1]), extra: 'ChunkData "abc"' })
     out({ event: 'panelClosed', stripId: a[0], slot: Number(a[1]) })
   } else if (cmd === 'closepanel') out({ id: n, ok: true })
-  else if (cmd === 'apostatus') out({ id: n, ok: true, registered: true, audioDgOk: true, installed: a[0] === 'installed', configPath: 'C:\\cfg' })
-  else if (cmd === 'apoinstall') out(a[0] === 'refused' ? { id: n, ok: false, error: 'Administrator permission is needed' } : { id: n, ok: true })
-  else if (cmd === 'apouninstall') out({ id: n, ok: true })
-  else if (cmd === 'stop') out({ id: n, ok: true })
   else if (cmd === 'quit') process.exit(0)
   else out({ id: n, ok: false, error: 'unknown command: ' + cmd })
 })

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
-import { defaultName, newStrip } from '../../shared/effects'
+import { newStrip } from '../../shared/effects'
 import { setLevels } from './levelStore'
 import { FlRightPanel } from './components/FlRightPanel'
 import { FlStrip } from './components/FlStrip'
@@ -59,9 +59,6 @@ export function App(): ReactElement {
           n.delete(`${id}:${slot}`)
           return n
         })
-      ),
-      s.onAssigned((id, virtualId) =>
-        setState((cur) => (cur ? { ...cur, strips: cur.strips.map((x) => (x.id === id ? { ...x, virtualId } : x)) } : cur))
       )
     ]
     return () => offs.forEach((o) => o())
@@ -102,41 +99,49 @@ export function App(): ReactElement {
     const n = name.trim()
     patchStrip(s.id, n
       ? { name: n, customName: true }
-      : { customName: false, name: s.physicalName ? defaultName(s.kind, s.physicalName) : `Insert ${strips.indexOf(s) + 1}` })
+      : { customName: false, name: s.physicalName || `Insert ${strips.indexOf(s) + 1}` })
   }
 
-  /** choosing a device creates/assigns the virtual device and starts the engine for it */
+  /** choosing a device applies the strip's effects to it (Equalizer APO is installed on the device on first use) */
   const chooseDevice = async (s: Strip, dev: PhysicalDevice | null): Promise<void> => {
     const next: Strip = {
       ...s,
       physicalId: dev?.id ?? '',
       physicalName: dev?.name ?? '',
       kind: dev?.kind ?? s.kind,
-      virtualId: '',
-      name: s.customName ? s.name : dev ? defaultName(dev.kind, dev.name) : `Insert ${strips.indexOf(s) + 1}`
+      listenId: '',
+      listenName: '',
+      name: s.customName ? s.name : dev ? dev.name : `Insert ${strips.indexOf(s) + 1}`
     }
     const nextState: AppState = { strips: strips.map((x) => (x.id === s.id ? next : x)), selected: state!.selected }
     setState(nextState)
-    await window.studio.saveState(nextState) // the controller needs the new state before it assigns
+    await window.studio.saveState(nextState) // the controller needs the new state before it applies it
+    await window.studio.release(s.id) // stop listening to the old device
     if (!dev) {
-      await window.studio.release(s.id)
       setHint('')
       return
     }
     const r = await window.studio.assign(next)
     if (r.ok) {
-      patchStrip(s.id, { virtualId: r.virtualId ?? '' })
       setHint('')
-      flash(
-        r.apo
-          ? `Microphone effects are active on "${next.physicalName}". Applications that record from it hear the processed sound (restart a recording app once).`
-          : `Virtual ${next.kind} device "${next.name}" is active.${r.renamed ? '' : ' (Windows name unchanged - run as administrator to rename.)'}`
-      )
+      flash(`Effects are active on "${next.physicalName}". Applications that use it hear them (restart a running app once).`)
     } else {
-      setHint(`Could not create the virtual device: ${r.error}`)
-      flash(r.error ?? 'Could not create the virtual device')
+      setHint(`Could not apply the effects: ${r.error}`)
+      flash(r.error ?? 'Could not apply the effects')
     }
-    void window.studio.status().then(setStatus)
+  }
+
+  /** choosing a listen output plays the strip's processed sound on it */
+  const chooseListen = async (s: Strip, dev: PhysicalDevice | null): Promise<void> => {
+    const next: Strip = { ...s, listenId: dev?.id ?? '', listenName: dev?.name ?? '' }
+    const nextState: AppState = { strips: strips.map((x) => (x.id === s.id ? next : x)), selected: state!.selected }
+    setState(nextState)
+    await window.studio.saveState(nextState)
+    const r = await window.studio.listen(next)
+    if (!r.ok) {
+      flash(r.error ?? 'Could not start listening')
+      patchStrip(s.id, { listenId: '', listenName: '' })
+    } else if (dev) flash(`Listening to "${s.name}" on "${dev.name}".`)
   }
 
   const openPanel = async (s: Strip, slotIndex: number): Promise<void> => {
@@ -168,11 +173,9 @@ export function App(): ReactElement {
 
   const virtualHint =
     hint ||
-    (selected?.physicalId && selected.kind === 'input'
-      ? `Microphone: the effects are applied directly to "${selected.physicalName}", like in Equalizer APO. Apps that record from it hear the result.`
-      : selected?.physicalId
-      ? `Virtual ${selected.kind} device: "${selected.name}". Apps use it; the effects below only affect it.`
-      : 'Choose a device: an output creates a virtual output device, a microphone gets the effects directly.')
+    (selected?.physicalId
+      ? `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
+      : 'Choose a playback device or a microphone to apply the effects to.')
 
   return (
     <div className="app">
@@ -180,7 +183,7 @@ export function App(): ReactElement {
         <section className="fl-left">
           <div className="fl-topbar">
             <button className="fl-appicon" title="Equalizer APO Studio" />
-            <button className="fl-plus" onClick={addStrip} title="Add a virtual device">
+            <button className="fl-plus" onClick={addStrip} title="Add a strip">
               +
             </button>
             <div className="fl-select preset">
@@ -201,7 +204,7 @@ export function App(): ReactElement {
             <button className="fl-savepreset" disabled={!selected} title="Save the effects of the selected strip as a preset" onClick={() => selected && setSaveName(selected.preset || '')}>
               Save
             </button>
-            <button className="fl-savepreset danger" disabled={!selected} title="Delete the selected virtual device" onClick={() => selected && (confirmDelete === selected.id ? (setConfirmDelete(''), void deleteStrip(selected.id)) : setConfirmDelete(selected.id))}>
+            <button className="fl-savepreset danger" disabled={!selected} title="Delete the selected strip" onClick={() => selected && (confirmDelete === selected.id ? (setConfirmDelete(''), void deleteStrip(selected.id)) : setConfirmDelete(selected.id))}>
               {selected && confirmDelete === selected.id ? 'Really?' : 'Delete'}
             </button>
           </div>
@@ -218,7 +221,7 @@ export function App(): ReactElement {
                 onRename={(n) => renameStrip(s, n)}
               />
             ))}
-            <button className="fl-plus-side" onClick={addStrip} title="Add a virtual device">
+            <button className="fl-plus-side" onClick={addStrip} title="Add a strip">
               +
             </button>
           </div>
@@ -231,23 +234,15 @@ export function App(): ReactElement {
           openPanels={openPanels}
           onChooseDevice={(d) => selected && void chooseDevice(selected, d)}
           onSlotChange={(i, slot: Slot) => selected && patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))}
-          onEqChange={(eq) => selected && patchStrip(selected.id, { eq })}
+          onChooseListen={(d) => selected && void chooseListen(selected, d)}
           onPatch={(patch) => selected && patchStrip(selected.id, patch)}
           onOpenPanel={(i) => selected && void openPanel(selected, i)}
         />
       </div>
 
       <footer className="statusbar">
-        <span className="msg">{message || 'Click + to add a virtual device, then pick the real device on the right.'}</span>
-        <span className={`chip${status && !status.driverInstalled ? ' warn' : ''}`}>
-          {status
-            ? status.engine === 'mock'
-              ? 'Demo engine (no audio)'
-              : status.driverInstalled
-                ? `Driver OK - ${status.poolFree} of ${status.poolTotal} virtual endpoints free`
-                : 'Virtual audio driver not installed'
-            : ''}
-        </span>
+        <span className="msg">{message || 'Click + to add a strip, then pick the device on the right.'}</span>
+        <span className={`chip${status?.message ? ' warn' : ''}`}>{status ? (status.engine === 'mock' ? 'Demo engine (no audio)' : status.message) : ''}</span>
       </footer>
 
       {saveName !== null && (

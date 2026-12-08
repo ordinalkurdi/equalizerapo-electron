@@ -1,30 +1,25 @@
-// eapo-engine.exe: the audio engine of Equalizer APO Studio (Electron).
+// eapo-engine.exe: the native part of Equalizer APO Studio (Electron).
 //
 // Protocol (UTF-8, one message per line):
 //   request   <id> TAB <command> [TAB <argument>]...
 //   response  {"id":<id>,"ok":true,...}   or   {"id":<id>,"ok":false,"error":"..."}
-//   events    {"event":"levels","v":{"<stripId>":0.42,...}}   every 50 ms while streams run
-//             {"event":"lost","stripId":"..."}                 a device of that stream was removed / changed
+//   events    {"event":"levels","v":{"<stripId>":0.42,...}}   every 50 ms while something is being listened to
+//             {"event":"lost","stripId":"..."}                 a device of that listen stream was removed / changed
 //             {"event":"panel","stripId":"..","slot":N,"extra":"ChunkData \"..\""}   plug-in parameters changed in its window
 //             {"event":"panelClosed","stripId":"..","slot":N}
 //
 // Commands
-//   devices                                   real render + capture endpoints (driver endpoints excluded)
-//   pool                                      the virtual endpoints of the EapoVad driver
-//   start <stripId> <virtualId> <physicalId> <configPath> <physicalName> <virtualName> [<latencyMs>]
-//   stop <stripId>
-//   apostatus <endpointId>                    is the APO installed on this (microphone) device? -> registered, installed, configPath
+//   devices                                   playback + recording endpoints
+//   apostatus <endpointId>                    is the Equalizer APO installed on this device? -> registered, installed, configPath
 //   apoinstall <endpointId> <configDir>       install the APO on the device (UAC prompt), config folder = configDir
 //   apouninstall <endpointId>                 remove it again (UAC prompt)
+//   listen <stripId> <sourceId> <sourceIsCapture 0|1> <targetId> [<latencyMs>]
+//                                             play the (APO processed) signal of a device on another output
+//   unlisten <stripId>
 //   panel <stripId> <slot> <library> <extra>  open the window of a VST plug-in (extra = options after Library "...")
 //   closepanel <stripId> <slot>
 //   quit
 #include "stdafx.h"
-#include <initguid.h>
-#include <mmdeviceapi.h>
-#include <functiondiscoverykeys_devpkey.h>
-#include <propvarutil.h>
-#include <wrl/client.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -32,18 +27,16 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 #include <fcntl.h>
 #include <io.h>
-#include "VirtualDeviceStream.h"
+#include "ListenStream.h"
 #include "ApoSupport.h"
 #include "PluginPanel.h"
 
-using Microsoft::WRL::ComPtr;
-using eapo::VirtualDeviceStream;
+using eapo::ListenStream;
 
 namespace
 {
@@ -116,87 +109,9 @@ void fail(int id, const std::string& error)
 	reply(id, false, "\"error\":" + jsonString(error));
 }
 
-std::wstring property(IPropertyStore* store, const PROPERTYKEY& key)
-{
-	PROPVARIANT v;
-	PropVariantInit(&v);
-	std::wstring r;
-	if (SUCCEEDED(store->GetValue(key, &v)) && v.vt == VT_LPWSTR && v.pwszVal != NULL)
-		r = v.pwszVal;
-	PropVariantClear(&v);
-	return r;
-}
-
-struct Endpoint
-{
-	std::wstring id, name;
-	bool driver = false; // created by the EapoVad driver
-	bool capture = false;
-};
-
-// Endpoints of the driver are recognised by the adapter name of their interface (not by the endpoint name, which
-// the app may change).
-std::vector<Endpoint> enumerate(EDataFlow flow)
-{
-	std::vector<Endpoint> result;
-	ComPtr<IMMDeviceEnumerator> enumerator;
-	ComPtr<IMMDeviceCollection> collection;
-	if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))))
-		return result;
-	if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection)))
-		return result;
-
-	UINT count = 0;
-	collection->GetCount(&count);
-	for (UINT i = 0; i < count; i++)
-	{
-		ComPtr<IMMDevice> device;
-		ComPtr<IPropertyStore> store;
-		LPWSTR id = NULL;
-		if (FAILED(collection->Item(i, &device)) || FAILED(device->GetId(&id)))
-			continue;
-		Endpoint e;
-		e.id = id;
-		CoTaskMemFree(id);
-		e.capture = flow == eCapture;
-		if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store)))
-		{
-			e.name = property(store.Get(), PKEY_Device_FriendlyName);
-			std::wstring adapter = property(store.Get(), PKEY_DeviceInterface_FriendlyName);
-			e.driver = adapter.find(L"Equalizer APO Virtual Audio") != std::wstring::npos || e.name.find(L"Equalizer APO Output") != std::wstring::npos;
-		}
-		result.push_back(e);
-	}
-	return result;
-}
-
-// Best effort: endpoint property stores are write protected for normal users.
-bool tryRename(const std::wstring& endpointId, const std::wstring& newName)
-{
-	if (newName.empty())
-		return false;
-	ComPtr<IMMDeviceEnumerator> enumerator;
-	ComPtr<IMMDevice> device;
-	ComPtr<IPropertyStore> store;
-	if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))))
-		return false;
-	if (FAILED(enumerator->GetDevice(endpointId.c_str(), &device)))
-		return false;
-	if (FAILED(device->OpenPropertyStore(STGM_WRITE, &store)))
-		return false;
-	PROPVARIANT v;
-	if (FAILED(InitPropVariantFromString(newName.c_str(), &v)))
-		return false;
-	HRESULT hr = store->SetValue(PKEY_Device_DeviceDesc, v);
-	if (SUCCEEDED(hr))
-		hr = store->Commit();
-	PropVariantClear(&v);
-	return SUCCEEDED(hr);
-}
-
 struct Running
 {
-	std::unique_ptr<VirtualDeviceStream> stream;
+	std::unique_ptr<ListenStream> stream;
 	bool lostReported = false;
 };
 
@@ -251,6 +166,21 @@ std::vector<std::string> split(const std::string& line)
 	return parts;
 }
 
+void stopListening(const std::string& stripId)
+{
+	std::unique_ptr<ListenStream> old;
+	{
+		std::lock_guard<std::mutex> lock(streamsMutex);
+		auto it = streams.find(stripId);
+		if (it != streams.end())
+		{
+			old = std::move(it->second.stream);
+			streams.erase(it);
+		}
+	}
+	old.reset(); // stops the threads outside of the lock
+}
+
 void handle(const std::vector<std::string>& p)
 {
 	if (p.size() < 2)
@@ -261,65 +191,11 @@ void handle(const std::vector<std::string>& p)
 	if (cmd == "devices")
 	{
 		std::string list;
-		for (EDataFlow flow : {eRender, eCapture})
-			for (const Endpoint& e : enumerate(flow))
-				if (!e.driver)
-					list += (list.empty() ? "" : ",") + std::string("{\"id\":") + jsonString(toUtf8(e.id)) + ",\"name\":" + jsonString(toUtf8(e.name)) +
-						",\"kind\":" + (e.capture ? "\"input\"" : "\"output\"") + "}";
+		for (bool capture : {false, true})
+			for (const eapo::EndpointInfo& e : eapo::listEndpoints(capture))
+				list += (list.empty() ? "" : ",") + std::string("{\"id\":") + jsonString(toUtf8(e.id)) + ",\"name\":" + jsonString(toUtf8(e.name)) +
+					",\"kind\":" + (e.capture ? "\"input\"" : "\"output\"") + "}";
 		reply(id, true, "\"devices\":[" + list + "]");
-	}
-	else if (cmd == "pool")
-	{
-		std::string list;
-		for (const Endpoint& e : enumerate(eRender))
-			if (e.driver)
-				list += (list.empty() ? "" : ",") + std::string("{\"id\":") + jsonString(toUtf8(e.id)) + ",\"name\":" + jsonString(toUtf8(e.name)) + "}";
-		reply(id, true, "\"pool\":[" + list + "]");
-	}
-	else if (cmd == "start" && p.size() >= 7)
-	{
-		const std::string& stripId = p[2];
-		{
-			std::lock_guard<std::mutex> lock(streamsMutex);
-			streams.erase(stripId); // restart cleanly
-		}
-		eapo::StreamOptions o;
-		o.virtualDeviceId = fromUtf8(p[3]);
-		o.physicalDeviceId = fromUtf8(p[4]);
-		o.configPath = fromUtf8(p[5]);
-		o.deviceName = fromUtf8(p[6]);
-		if (p.size() >= 9)
-			o.targetLatencyMs = (unsigned)(std::min)(500, (std::max)(10, atoi(p[8].c_str())));
-
-		Running r;
-		r.stream.reset(new VirtualDeviceStream());
-		std::wstring error;
-		if (!r.stream->start(o, error))
-		{
-			fail(id, toUtf8(error));
-			return;
-		}
-		bool renamed = p.size() >= 8 && tryRename(o.virtualDeviceId, fromUtf8(p[7]));
-		{
-			std::lock_guard<std::mutex> lock(streamsMutex);
-			streams[stripId] = std::move(r);
-		}
-		reply(id, true, std::string("\"renamed\":") + (renamed ? "true" : "false"));
-	}
-	else if (cmd == "stop" && p.size() >= 3)
-	{
-		std::unique_ptr<VirtualDeviceStream> old;
-		{
-			std::lock_guard<std::mutex> lock(streamsMutex);
-			auto it = streams.find(p[2]);
-			if (it != streams.end())
-			{
-				old = std::move(it->second.stream);
-				streams.erase(it);
-			}
-		}
-		old.reset(); // stops the threads outside of the lock
-		reply(id, true, "");
 	}
 	else if (cmd == "apostatus" && p.size() >= 3)
 	{
@@ -336,11 +212,47 @@ void handle(const std::vector<std::string>& p)
 		switch (code)
 		{
 		case 0: reply(id, true, ""); break;
-		case -1: fail(id, "Administrator permission is needed to install the microphone effect and was not granted."); break;
+		case -1: fail(id, "Administrator permission is needed to install the effect and was not granted."); break;
 		case 2: fail(id, "EqualizerAPO.dll could not be registered (is it next to eapo-engine.exe?)."); break;
 		case 4: fail(id, "The device was not found."); break;
-		default: fail(id, "Installing the microphone effect failed (code " + std::to_string(code) + ")."); break;
+		default: fail(id, "Installing the effect failed (code " + std::to_string(code) + ")."); break;
 		}
+	}
+	else if (cmd == "listen" && p.size() >= 6)
+	{
+		const std::string& stripId = p[2];
+		stopListening(stripId); // restart cleanly
+
+		eapo::ListenOptions o;
+		o.sourceDeviceId = fromUtf8(p[3]);
+		o.sourceIsCapture = p[4] == "1";
+		o.targetDeviceId = fromUtf8(p[5]);
+		if (!o.sourceIsCapture && o.sourceDeviceId == o.targetDeviceId)
+		{
+			fail(id, "Choose a different output than the device itself (that would feed back).");
+			return;
+		}
+		if (p.size() >= 7)
+			o.latencyMs = (unsigned)(std::min)(500, (std::max)(10, atoi(p[6].c_str())));
+
+		Running r;
+		r.stream.reset(new ListenStream());
+		std::wstring error;
+		if (!r.stream->start(o, error))
+		{
+			fail(id, toUtf8(error));
+			return;
+		}
+		{
+			std::lock_guard<std::mutex> lock(streamsMutex);
+			streams[stripId] = std::move(r);
+		}
+		reply(id, true, "");
+	}
+	else if (cmd == "unlisten" && p.size() >= 3)
+	{
+		stopListening(p[2]);
+		reply(id, true, "");
 	}
 	else if (cmd == "panel" && p.size() >= 5)
 	{

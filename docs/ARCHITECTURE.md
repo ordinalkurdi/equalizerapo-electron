@@ -7,41 +7,47 @@ editors, plug-in panels, presets) is built into it. This repo only keeps the C++
 | Folder | What it is |
 |--------|-----------|
 | `studio/` | the Electron app (React UI, main process, tests) - **this is the product** |
-| `Engine/` | `eapo-engine.exe`: the native audio engine the app talks to (WASAPI streams, plug-in panels, microphone APO install) |
+| `Engine/` | `eapo-engine.exe`: the native helper the app talks to (APO install, "listen" streams, plug-in panels) |
 | root `*.cpp/*.h`, `filters/`, `helpers/`, `parser/`, `Common.vcxproj` | the filter core from Equalizer APO (biquads, graphic EQ, convolution, VST host, config parser) = `Common.lib` |
-| `EqualizerAPO/` | `EqualizerAPO.dll`, the APO that Windows loads for **microphones** |
-| `Driver/EapoVad/` | virtual audio driver (fork of SysVAD) that provides the virtual output devices |
+| `EqualizerAPO/` | `EqualizerAPO.dll`: the APO that Windows loads for the devices that have effects |
 | `deps/` | FFTW, libsndfile, muParserX (built by CI) |
 | `libHybridConv-0.1.1/` | convolution library used by the filter core |
 
-## Outputs: virtual devices
-    apps -> "<Device> (Changed)"  (an endpoint of the EapoVad driver, a sink)
-         -> WASAPI loopback capture               [Engine/VirtualDeviceStream]
-         -> FilterEngine with that strip's config.txt
-         -> WASAPI render on the real device
+## Effects: the Windows APO, like the original Equalizer APO
+Every strip is bound to one real device (a playback device or a microphone). The effects are **not** processed by the
+app: `EqualizerAPO.dll` is installed on that device (`Engine/ApoSupport.cpp`, an elevated helper - one UAC prompt per
+device the first time) and Windows' audio service runs it for every application that plays to / records from the device.
 
-The real device is only opened as a normal render client; nothing is installed to it. The driver provides a fixed pool
-of 8 endpoints (PortCls can not create endpoints at runtime); the app assigns a free one to every strip.
+The app only writes config files:
 
-## Microphones: the original Equalizer APO method
-The APO is installed on the real capture device (`Engine/ApoSupport.cpp`, elevated helper, UAC prompt). Windows' audio
-service loads `EqualizerAPO.dll` and reads `<data dir>/apo/config.txt`, which the app generates: one
-`Device: {guid}` + `Include: <strip config>` block per microphone strip.
+    <data dir>/apo/config.txt                      generated: one block per strip
+        Device: {endpoint guid}
+        Include: <data dir>/apo/devices/<id>/config.txt
+        ...
+        Device: all
+    <data dir>/apo/devices/<id>/config.txt         one per strip: Preamp (fader), channel matrix (pan / swap / phase / mono),
+                                                   delay, then one line per slot (Filter, GraphicEQ, Convolution, VSTPlugin, ...)
 
-## One config file per strip
-Each strip writes `config.txt` (Preamp = fader, channel matrix = pan/swap/phase/mono, delay, 3 band EQ, then one line
-per slot). `FilterEngine` runs in *standalone mode* (`setStandalone`): it loads that file without the registry and reloads
-it whenever it changes, so every edit is heard immediately.
+The APO reads `config.txt` from `HKLM\SOFTWARE\EqualizerAPO\ConfigPath`, which the install step points at `<data dir>/apo`,
+and reloads it whenever a file in that folder changes - so every edit in the UI is heard immediately.
+
+## Listen
+Each strip can play its processed sound on an output of your choice (`Engine/ListenStream.cpp`):
+* microphone: a WASAPI capture of the microphone (what applications record, i.e. including the APO effects)
+* playback device: a WASAPI **loopback** of that device (what is played to it, including the APO effects)
+
+The signal is rendered on the chosen output (never on the loopback source itself: that would feed back). The two devices
+run on different clocks, so the read speed is nudged by up to 0.4 % (linear interpolation) to keep the latency constant.
+The same capture provides the strip's level meter, so meters only move while a strip is being listened to.
 
 ## UI <-> engine
 `studio/src/main/engine/NativeEngine.ts` speaks a line protocol with `eapo-engine.exe` over stdin/stdout (described at
 the top of `Engine/EngineHost.cpp`). The engine is a separate process, so a crashing plug-in can not take the UI down.
 Plug-in panels (`Engine/PluginPanel.cpp`) are native windows in that process; parameter changes are sent back as
-`ChunkData "..."` and stored in the slot.
+`ChunkData "..."`, stored in the slot and therefore in the strip's config.
 
 ## Open items
-* Virtual **input devices** ("<mic> (Changed)") need cable pairs in the driver (render+capture endpoints sharing a
-  ring buffer). Microphones work through the APO method meanwhile.
-* The driver is unsigned (test-signing only); distributing it needs an EV certificate + Microsoft attestation signing.
-* Windows endpoint renaming to `<device> (Changed)` is best effort (needs administrator rights).
+* Nothing has been built with MSVC / run on Windows yet (see the README of `studio/`).
+* `DisableProtectedAudioDG` is set during the first install (Windows refuses unsigned APOs otherwise), same as the
+  original Equalizer APO installer.
 * ARM64 builds were dropped with the old CI; re-add a matrix entry in `.github/workflows/build.yml` when needed.

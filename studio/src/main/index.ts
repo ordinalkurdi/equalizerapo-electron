@@ -88,6 +88,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('devices', () => controller.devices())
   ipcMain.handle('status', () => controller.status())
   ipcMain.handle('assign', (_e, strip: Strip) => controller.assign(strip))
+  ipcMain.handle('listen', (_e, strip: Strip) => controller.listen(strip))
   ipcMain.handle('release', (_e, id: string) => controller.release(id))
   ipcMain.handle('presets', () => store.presets())
   ipcMain.handle('preset:save', (_e, name: string, strip: Strip) => store.savePreset(name, strip))
@@ -120,7 +121,6 @@ app.whenReady().then(async () => {
   controller.on('message', (m) => send('message', m))
   controller.on('panel', (id: string, slot: number, extra: string) => send('panel:state', id, slot, extra))
   controller.on('panelClosed', (id: string, slot: number) => send('panel:closed', id, slot))
-  controller.on('assigned', (id: string, virtualId: string) => send('assigned', id, virtualId))
 
   createWindow()
 
@@ -137,7 +137,7 @@ app.on('window-all-closed', () => {
 })
 
 // ---- demo content (--demo) ---------------------------------------------------------------------------
-import { EFFECTS, GRAPHIC_FREQS, defaultName, newBand, newStrip } from '../shared/effects'
+import { EFFECTS, GRAPHIC_FREQS, newBand, newStrip } from '../shared/effects'
 
 function demoState(): AppState {
   const mk = (i: number, id: string, kind: Strip['kind'], dev: string, name: string): Strip => {
@@ -145,8 +145,7 @@ function demoState(): AppState {
     s.kind = kind
     s.physicalId = dev
     s.physicalName = name
-    s.name = defaultName(kind, name)
-    s.virtualId = kind === 'output' ? `mock-vad-${i + 1}` : ''
+    s.name = name
     return s
   }
   const a = mk(0, 'demo-a', 'output', 'out-speakers', 'Speakers (Realtek Audio)')

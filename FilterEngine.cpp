@@ -195,25 +195,15 @@ void FilterEngine::initialize(float sampleRate, unsigned inputChannelCount, unsi
 	vector<wstring> channelNames = ChannelHelper::getChannelNames(deviceChannelCount, channelMask);
 	TraceF(L"%d channels for this device: %s", deviceChannelCount, StringHelper::join(channelNames, L" ").c_str());
 
-	customConfigPath = customPath;
-	if (standalone && !customPath.empty())
+	try
 	{
-		// no APO / registry: watch the directory that contains the per-device config file
-		size_t pos = customPath.find_last_of(L"\\/");
-		configPath = pos == wstring::npos ? wstring(L".") : customPath.substr(0, pos);
+		configPath = RegistryHelper::readValue(APP_REGPATH, L"ConfigPath");
 	}
-	else
+	catch (RegistryException e)
 	{
-		try
-		{
-			configPath = RegistryHelper::readValue(APP_REGPATH, L"ConfigPath");
-		}
-		catch (RegistryException e)
-		{
-			LogF(L"Can't read config path because of: %s", e.getMessage().c_str());
-			LeaveCriticalSection(&loadSection);
-			return;
-		}
+		LogF(L"Can't read config path because of: %s", e.getMessage().c_str());
+		LeaveCriticalSection(&loadSection);
+		return;
 	}
 
 	parser->ClearConst();
@@ -236,7 +226,7 @@ void FilterEngine::initialize(float sampleRate, unsigned inputChannelCount, unsi
 	{
 		loadConfig(customPath);
 
-		if (threadHandle == NULL && (customPath.empty() || standalone))
+		if (threadHandle == NULL && customPath.empty())
 		{
 			shutdownEvent = CreateEventW(NULL, true, false, NULL);
 			threadHandle = CreateThread(NULL, 0, notificationThread, this, 0, NULL);
@@ -816,7 +806,7 @@ unsigned long __stdcall FilterEngine::notificationThread(void* parameter)
 				break;
 			}
 
-			engine->loadConfig(engine->standalone ? engine->customConfigPath : wstring());
+			engine->loadConfig();
 			FindNextChangeNotification(notificationHandle);
 			ResetEvent(registryEvent);
 		}

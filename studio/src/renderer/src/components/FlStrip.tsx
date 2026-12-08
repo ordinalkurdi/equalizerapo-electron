@@ -58,7 +58,7 @@ export function FlStrip({ strip: s, index, selected, onSelect, onChange, onRenam
         />
       )}
 
-      <button className={`fl-led${s.enabled ? ' on' : ''}`} title="Enable / bypass this virtual device" onClick={() => onChange({ enabled: !s.enabled })} />
+      <button className={`fl-led${s.enabled ? ' on' : ''}`} title="Enable / bypass the effects of this strip" onClick={() => onChange({ enabled: !s.enabled })} />
 
       <Knob size={30} min={-1} max={1} bipolar def={0} value={s.pan} title={`Pan ${s.pan === 0 ? 'center' : (s.pan * 100).toFixed(0) + ' %'} (double-click = center)`} onChange={(pan) => onChange({ pan: Math.abs(pan) < 0.04 ? 0 : Math.round(pan * 100) / 100 })} />
 

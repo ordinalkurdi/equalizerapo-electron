@@ -286,7 +286,7 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="EngineHost.cpp" />
-    <ClCompile Include="VirtualDeviceStream.cpp" />
+    <ClCompile Include="ListenStream.cpp" />
     <ClCompile Include="PluginPanel.cpp" />
     <ClCompile Include="ApoSupport.cpp" />
   </ItemGroup>

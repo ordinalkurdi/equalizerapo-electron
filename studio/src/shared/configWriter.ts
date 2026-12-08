@@ -78,9 +78,6 @@ export function stripToConfig(strip: Strip): string {
   const m = channelMatrix(strip)
   if (m) out.push(copyLine(m))
   if (strip.delayOn && strip.delayMs > 0) out.push(`Delay: ${num(strip.delayMs, 2)} ms`)
-  const eq = strip.eq
-  const eqBands: [string, { gain: number; freq: number; q: number }][] = [['LS', eq.low], ['PK', eq.mid], ['HS', eq.high]]
-  for (const [type, b] of eqBands) if (b.gain !== 0) out.push(`Filter: ON ${type} Fc ${num(b.freq, 1)} Hz Gain ${num(b.gain)} dB Q ${num(b.q, 3)}`)
   for (const slot of strip.slots) {
     const lines = slotLines(slot)
     for (const l of lines) out.push(slot.enabled ? l : `# ${l}`)

@@ -13,13 +13,10 @@ extraResources:
     to: engine
     filter:
       - eapo-engine.exe
-      - EqualizerAPO.dll   # registered as the APO on microphones (installed on demand, administrator prompt)
+      - EqualizerAPO.dll   # the APO: registered and installed on a device on demand (administrator prompt)
       - libfftw3*.dll
       - sndfile.dll
       - vc_redist.x64.exe
-  # virtual audio driver files (unsigned; see driver/README.txt)
-  - from: driver
-    to: driver
 win:
   target:
     - target: nsis
