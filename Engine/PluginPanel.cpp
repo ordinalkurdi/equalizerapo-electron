@@ -1,0 +1,414 @@
+#include "stdafx.h"
+#include <objbase.h>
+#include <ole2.h>
+#include <atomic>
+#include <future>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+#include "helpers/VSTPluginLibrary.h"
+#include "helpers/VSTPluginInstance.h"
+#include "PluginPanel.h"
+
+namespace eapo
+{
+namespace
+{
+	const wchar_t* kClassName = L"EapoPluginPanel";
+
+	std::vector<std::wstring> tokenize(const std::wstring& s)
+	{
+		std::vector<std::wstring> tokens;
+		size_t i = 0;
+		while (i < s.size())
+		{
+			while (i < s.size() && iswspace(s[i]))
+				i++;
+			if (i >= s.size())
+				break;
+			std::wstring cur;
+			if (s[i] == L'"')
+			{
+				i++;
+				while (i < s.size())
+				{
+					if (s[i] == L'"')
+					{
+						if (i + 1 < s.size() && s[i + 1] == L'"') // "" = a quote inside quotes
+						{
+							cur += L'"';
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					cur += s[i++];
+				}
+			}
+			else
+				while (i < s.size() && !iswspace(s[i]))
+					cur += s[i++];
+			tokens.push_back(cur);
+		}
+		return tokens;
+	}
+
+	struct PluginState
+	{
+		std::wstring chunk;
+		std::unordered_map<std::wstring, float> params;
+		bool liveMonitor = false;
+	};
+
+	PluginState parseExtra(const std::wstring& extra)
+	{
+		PluginState st;
+		std::vector<std::wstring> t = tokenize(extra);
+		for (size_t k = 0; k < t.size(); k++)
+		{
+			if (t[k] == L"ChunkData" && k + 1 < t.size())
+				st.chunk = t[++k];
+			else if (t[k] == L"LiveMonitor" && k + 1 < t.size())
+			{
+				const std::wstring& v = t[++k];
+				st.liveMonitor = v == L"on" || v == L"1" || v == L"true";
+			}
+			else if (k + 1 < t.size())
+			{
+				st.params[t[k]] = wcstof(t[k + 1].c_str(), NULL);
+				k++;
+			}
+		}
+		return st;
+	}
+
+	std::wstring buildExtra(const PluginState& st)
+	{
+		std::wostringstream o;
+		if (!st.chunk.empty())
+			o << L"ChunkData \"" << st.chunk << L"\"";
+		else
+			for (const auto& kv : st.params)
+			{
+				std::wstring name = kv.first;
+				if (name.find(L' ') != std::wstring::npos || name.find(L'"') != std::wstring::npos)
+				{
+					std::wstring q = L"\"";
+					for (wchar_t c : name)
+						q += c == L'"' ? std::wstring(L"\"\"") : std::wstring(1, c);
+					name = q + L"\"";
+				}
+				o << (o.tellp() > 0 ? L" " : L"") << name << L" " << kv.second;
+			}
+		if (st.liveMonitor)
+			o << (o.tellp() > 0 ? L" " : L"") << L"LiveMonitor on";
+		return o.str();
+	}
+
+	// Plug-ins are not ours: a crash inside one must not take the audio engine down. (No C++ objects in these functions.)
+	bool safeRead(VSTPluginInstance* effect, std::wstring& chunk, std::unordered_map<std::wstring, float>& params)
+	{
+		__try
+		{
+			effect->readFromEffect(chunk, params);
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+
+	void safeIdle(VSTPluginInstance* effect)
+	{
+		__try
+		{
+			effect->doIdle();
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+		}
+	}
+
+	void safeDispatch(const MSG* msg)
+	{
+		__try
+		{
+			DispatchMessageW(msg);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+		}
+	}
+
+	const wchar_t* libraryError(int result)
+	{
+		switch (result)
+		{
+		case AbstractLibrary::FILE_NOT_FOUND: return L"Plug-in file not found.";
+		case AbstractLibrary::LOADING_FAILED: return L"The plug-in could not be loaded.";
+		case AbstractLibrary::FUNCTIONS_MISSING: return L"The file is not a VST plug-in (functions missing).";
+		case AbstractLibrary::WRONG_ARCHITECTURE: return L"Wrong architecture: only 64-bit plug-ins are supported.";
+		default: return L"The plug-in could not be loaded.";
+		}
+	}
+}
+
+struct Panel
+{
+	std::string stripId;
+	int slot = 0;
+	std::wstring libraryPath;
+	PluginState initial;
+
+	PluginPanels::StateFn onState;
+	PluginPanels::ClosedFn onClosed;
+
+	std::thread thread;
+	std::atomic<bool> done{false};
+	std::atomic<HWND> hwnd{NULL};
+
+	std::unique_ptr<VSTPluginInstance> effect;
+	PluginState last;
+	int ticks = 0;
+
+	void resizeClient(int w, int h)
+	{
+		HWND wnd = hwnd.load();
+		if (!wnd || w <= 0 || h <= 0)
+			return;
+		RECT r = {0, 0, w, h};
+		AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(wnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(wnd, GWL_EXSTYLE));
+		SetWindowPos(wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+
+	void poll()
+	{
+		if (!effect)
+			return;
+		safeIdle(effect.get());
+		if (++ticks % 33 != 0) // about once per second
+			return;
+		PluginState now;
+		now.liveMonitor = initial.liveMonitor;
+		if (!safeRead(effect.get(), now.chunk, now.params))
+			return;
+		if (now.chunk != last.chunk || now.params != last.params)
+		{
+			last = now;
+			if (onState)
+				onState(stripId, slot, buildExtra(now));
+		}
+	}
+
+	static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+	{
+		Panel* self = reinterpret_cast<Panel*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+		switch (msg)
+		{
+		case WM_NCCREATE:
+			SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+			break;
+		case WM_TIMER:
+			if (self)
+				self->poll();
+			return 0;
+		case WM_CLOSE:
+			DestroyWindow(h);
+			return 0;
+		case WM_DESTROY:
+			KillTimer(h, 1);
+			PostQuitMessage(0);
+			return 0;
+		}
+		return DefWindowProcW(h, msg, wp, lp);
+	}
+
+	void run(std::promise<std::wstring>* ready)
+	{
+		OleInitialize(NULL); // plug-in GUIs expect an STA (drag and drop, ...)
+
+		static std::once_flag once;
+		std::call_once(once, []() {
+			WNDCLASSW wc = {};
+			wc.lpfnWndProc = wndProc;
+			wc.hInstance = GetModuleHandleW(NULL);
+			wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+			wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+			wc.lpszClassName = kClassName;
+			RegisterClassW(&wc);
+		});
+
+		std::shared_ptr<VSTPluginLibrary> library = VSTPluginLibrary::getInstance(libraryPath);
+		int result = library->initialize();
+		if (result < 0)
+		{
+			ready->set_value(libraryError(result));
+			OleUninitialize();
+			done = true;
+			return;
+		}
+
+		effect.reset(new VSTPluginInstance(library, 1)); // process level 1 = with GUI / controller
+		if (!effect->initialize())
+		{
+			effect.reset();
+			ready->set_value(L"The plug-in crashed during initialization.");
+			OleUninitialize();
+			done = true;
+			return;
+		}
+		effect->writeToEffect(initial.chunk, initial.params);
+		last = initial;
+
+		DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+		HWND wnd = CreateWindowExW(0, kClassName, effect->getName().c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 320, 120, NULL, NULL, GetModuleHandleW(NULL), this);
+		if (!wnd)
+		{
+			effect.reset();
+			ready->set_value(L"The plug-in window could not be created.");
+			OleUninitialize();
+			done = true;
+			return;
+		}
+		hwnd = wnd;
+
+		short w = 320, h = 120;
+		effect->startEditing(wnd, &w, &h);
+		resizeClient(w, h);
+		effect->setSizeWindowFunc([this](int cw, int ch) { resizeClient(cw, ch); });
+
+		ShowWindow(wnd, SW_SHOWNORMAL);
+		SetForegroundWindow(wnd);
+		SetTimer(wnd, 1, 30, NULL);
+		ready->set_value(L"");
+
+		MSG msg;
+		while (GetMessageW(&msg, NULL, 0, 0) > 0)
+		{
+			TranslateMessage(&msg);
+			safeDispatch(&msg);
+		}
+
+		// final state, then clean up
+		PluginState now;
+		now.liveMonitor = initial.liveMonitor;
+		if (effect && safeRead(effect.get(), now.chunk, now.params) && (now.chunk != last.chunk || now.params != last.params) && onState)
+			onState(stripId, slot, buildExtra(now));
+		if (effect)
+		{
+			effect->stopEditing();
+			effect->setSizeWindowFunc(nullptr);
+			effect.reset();
+		}
+		hwnd = NULL;
+		OleUninitialize();
+		done = true;
+		if (onClosed)
+			onClosed(stripId, slot);
+	}
+};
+
+struct PluginPanels::Impl
+{
+	StateFn onState;
+	ClosedFn onClosed;
+	std::mutex mutex;
+	std::map<std::pair<std::string, int>, std::shared_ptr<Panel>> panels;
+};
+
+PluginPanels::PluginPanels(StateFn onState, ClosedFn onClosed) : impl(new Impl)
+{
+	impl->onState = std::move(onState);
+	impl->onClosed = std::move(onClosed);
+}
+
+PluginPanels::~PluginPanels()
+{
+	closeAll();
+}
+
+bool PluginPanels::open(const std::string& stripId, int slot, const std::wstring& library, const std::wstring& extra, std::wstring& error)
+{
+	if (library.empty())
+	{
+		error = L"No plug-in file selected.";
+		return false;
+	}
+
+	std::shared_ptr<Panel> panel;
+	{
+		std::lock_guard<std::mutex> lock(impl->mutex);
+		auto key = std::make_pair(stripId, slot);
+		auto it = impl->panels.find(key);
+		if (it != impl->panels.end())
+		{
+			if (!it->second->done)
+			{
+				HWND h = it->second->hwnd.load();
+				if (h)
+				{
+					ShowWindow(h, SW_RESTORE);
+					SetForegroundWindow(h);
+				}
+				return true; // already open: just bring it to the front
+			}
+			if (it->second->thread.joinable())
+				it->second->thread.join();
+			impl->panels.erase(it);
+		}
+		panel = std::make_shared<Panel>();
+		panel->stripId = stripId;
+		panel->slot = slot;
+		panel->libraryPath = library;
+		panel->initial = parseExtra(extra);
+		panel->onState = impl->onState;
+		panel->onClosed = impl->onClosed;
+		impl->panels[key] = panel;
+	}
+
+	std::promise<std::wstring> ready;
+	std::future<std::wstring> result = ready.get_future();
+	panel->thread = std::thread([panel, &ready]() { panel->run(&ready); });
+	error = result.get();
+	return error.empty();
+}
+
+void PluginPanels::close(const std::string& stripId, int slot)
+{
+	std::shared_ptr<Panel> panel;
+	{
+		std::lock_guard<std::mutex> lock(impl->mutex);
+		auto it = impl->panels.find(std::make_pair(stripId, slot));
+		if (it == impl->panels.end())
+			return;
+		panel = it->second;
+	}
+	HWND h = panel->hwnd.load();
+	if (h)
+		PostMessageW(h, WM_CLOSE, 0, 0);
+}
+
+void PluginPanels::closeAll()
+{
+	std::vector<std::shared_ptr<Panel>> all;
+	{
+		std::lock_guard<std::mutex> lock(impl->mutex);
+		for (auto& kv : impl->panels)
+			all.push_back(kv.second);
+		impl->panels.clear();
+	}
+	for (auto& p : all)
+	{
+		HWND h = p->hwnd.load();
+		if (h)
+			PostMessageW(h, WM_CLOSE, 0, 0);
+		if (p->thread.joinable())
+			p->thread.join();
+	}
+}
+}

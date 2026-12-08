@@ -1,0 +1,32 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { StudioApi } from '../shared/types'
+
+const on = <T extends unknown[]>(channel: string, cb: (...a: T) => void): (() => void) => {
+  const h = (_e: unknown, ...a: unknown[]): void => cb(...(a as T))
+  ipcRenderer.on(channel, h)
+  return () => ipcRenderer.removeListener(channel, h)
+}
+
+const api: StudioApi = {
+  loadState: () => ipcRenderer.invoke('state:load'),
+  saveState: (s) => ipcRenderer.invoke('state:save', s),
+  devices: () => ipcRenderer.invoke('devices'),
+  status: () => ipcRenderer.invoke('status'),
+  assign: (s) => ipcRenderer.invoke('assign', s),
+  release: (id) => ipcRenderer.invoke('release', id),
+  presets: () => ipcRenderer.invoke('presets'),
+  savePreset: (n, s) => ipcRenderer.invoke('preset:save', n, s),
+  loadPreset: (n) => ipcRenderer.invoke('preset:load', n),
+  pickFile: (k) => ipcRenderer.invoke('pickFile', k),
+  openPanel: (id, slot, lib, extra) => ipcRenderer.invoke('panel:open', id, slot, lib, extra),
+  closePanel: (id, slot) => ipcRenderer.invoke('panel:close', id, slot),
+  windowControl: (a) => ipcRenderer.invoke('window:control', a),
+  onLevels: (cb) => on('levels', cb),
+  onStatus: (cb) => on('status', cb),
+  onMessage: (cb) => on('message', cb),
+  onAssigned: (cb) => on('assigned', cb),
+  onPanelState: (cb) => on('panel:state', cb),
+  onPanelClosed: (cb) => on('panel:closed', cb)
+}
+
+contextBridge.exposeInMainWorld('studio', api)

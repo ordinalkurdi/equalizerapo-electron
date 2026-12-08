@@ -1,0 +1,244 @@
+name: Build Equalizer APO Studio
+
+# 1. native engine (eapo-engine.exe) + the APO dll used for microphones, built from the C++ core in this repo
+# 2. the Electron app ("studio/") packaged into a Windows installer together with the engine
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUILD_CONFIGURATION: Release
+  PLATFORM: x64
+
+jobs:
+  engine:
+    name: Native engine (x64)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+
+      # VST3 SDK (pluginterfaces + the iid sources are compiled into Common.lib)
+      - name: Download VST3 SDK
+        uses: actions/checkout@v4
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: v3.8.0_build_66
+          path: deps/vst3sdk
+          submodules: false
+
+      - name: Fetch VST3 SDK submodules
+        shell: pwsh
+        run: |
+          cd deps/vst3sdk
+          git submodule update --init --depth 1 pluginterfaces public.sdk base
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path pluginterfaces/base/ftypes.h)) { Write-Error "pluginterfaces missing"; exit 1 }
+
+      # ------------------------------------------------------------------
+      # Third party libraries, built from the sources in deps/
+      # ------------------------------------------------------------------
+      - name: Build FFTW (deps/fftw)
+        shell: pwsh
+        run: |
+          cd deps/fftw
+          cmake -B build -A x64 `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=ON -DENABLE_SHARED=ON -DENABLE_THREADS=ON -DWITH_COMBINED_THREADS=ON `
+            -DENABLE_SSE2=ON -DENABLE_AVX=ON -DENABLE_AVX2=ON -DENABLE_AVX512=OFF -DENABLE_AVX10=OFF -DENABLE_NEON=OFF -DENABLE_AMD_OPT=ON
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build muParserX (deps/muparserx)
+        shell: pwsh
+        run: |
+          cd deps/muparserx
+          cmake -S . -B build -A x64 -DUSE_WIDE_STRING=ON -DBUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DUSE_AVX2=ON
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Prepare vcpkg
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root -or -not (Test-Path "$root\vcpkg.exe")) {
+            $root = "${{ github.workspace }}\deps\vcpkg"
+            git clone --depth 1 https://github.com/microsoft/vcpkg $root
+            & "$root\bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          echo "VCPKG_ROOT_DIR=$root" >> $env:GITHUB_ENV
+
+      # FLAC/Vorbis/Opus come from vcpkg (static, dynamic CRT) so that sndfile.dll is self-contained
+      - name: Build libsndfile (deps/libsndfile)
+        shell: pwsh
+        run: |
+          cd deps/libsndfile
+          cmake -B build -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT_DIR/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
+            -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON -DVCPKG_MANIFEST_FEATURES=external-libs `
+            -DBUILD_SHARED_LIBS=ON -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF `
+            -DENABLE_CPACK=OFF -DENABLE_MPEG=OFF -DENABLE_EXTERNAL_LIBS=ON
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # Tell the projects where everything is
+      - name: Set dependency paths
+        shell: pwsh
+        run: |
+          $d = "${{ github.workspace }}\deps"
+          foreach ($f in @("$d\fftw\build\Release\libfftw3.lib", "$d\muparserx\build\Release\muparserx.lib",
+                           "$d\libsndfile\build\Release\sndfile.lib", "$d\libsndfile\build\Release\sndfile.dll",
+                           "$d\fftw\build\Release\libfftw3.dll", "$d\fftw\build\include\fftw3.h")) {
+            if (-not (Test-Path $f)) { Write-Error "Missing build output: $f"; exit 1 }
+          }
+          echo "FFTW_INCLUDE=$d\fftw\build\include" >> $env:GITHUB_ENV
+          echo "FFTW_LIB=$d\fftw\build\Release" >> $env:GITHUB_ENV
+          echo "MUPARSERX_INCLUDE=$d\muparserx\parser" >> $env:GITHUB_ENV
+          echo "MUPARSERX_LIB=$d\muparserx\build\Release" >> $env:GITHUB_ENV
+          echo "LIBSNDFILE_INCLUDE=$d\libsndfile\include" >> $env:GITHUB_ENV
+          echo "LIBSNDFILE_LIB=$d\libsndfile\build\Release" >> $env:GITHUB_ENV
+          echo "VST3_SDK=$d\vst3sdk" >> $env:GITHUB_ENV
+
+      # AudioBaseProcessingObjectV140.lib embeds a /DEFAULTLIB:atls.lib directive, so the ATL static libs
+      # of the toolset we build with must be installed (otherwise: LNK1104: cannot open file 'atls.lib')
+      - name: Install ATL libraries
+        shell: pwsh
+        run: |
+          $vsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vsPath = & "$vsInstaller\vswhere.exe" -latest -products * -property installationPath
+          Write-Host "Visual Studio: $vsPath"
+
+          function Find-Atls {
+            Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\lib\x64\atls.lib" -ErrorAction SilentlyContinue | Sort-Object FullName
+          }
+
+          if (-not (Find-Atls)) {
+            foreach ($c in @("Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL", "Microsoft.VisualStudio.Component.VC.ATL")) {
+              Write-Host "Installing $c ..."
+              $p = Start-Process -FilePath "$vsInstaller\setup.exe" -Wait -PassThru -NoNewWindow `
+                -ArgumentList "modify --installPath `"$vsPath`" --add $c --quiet --norestart --noUpdateInstaller"
+              Write-Host "  exit code: $($p.ExitCode)"
+            }
+          }
+
+          $atls = Find-Atls
+          if (-not $atls) { Write-Error "atls.lib (x64) not found under $vsPath"; exit 1 }
+          $atls | ForEach-Object { Write-Host "Found: $($_.FullName)" }
+          echo "ATL_LIB_DIRS=$(($atls | ForEach-Object { $_.DirectoryName }) -join ';')" >> $env:GITHUB_ENV
+
+      - name: Build Common.lib, EqualizerAPO.dll and eapo-engine.exe
+        shell: pwsh
+        run: |
+          $projects = @(
+            "Common.vcxproj",
+            "EqualizerAPO\EqualizerAPO.vcxproj",
+            "Engine\EngineHost.vcxproj"
+          )
+
+          # the linker searches the directories in the LIB environment variable
+          $libPaths = @("$env:LIBSNDFILE_LIB", "$env:MUPARSERX_LIB", "$env:FFTW_LIB")
+          if ($env:ATL_LIB_DIRS) { $libPaths += ($env:ATL_LIB_DIRS -split ";") }
+          $env:LIB = if ($env:LIB) { ($libPaths + $env:LIB) -join ";" } else { $libPaths -join ";" }
+
+          $buildParams = @(
+            "/m",
+            "/p:Configuration=$env:BUILD_CONFIGURATION",
+            "/p:Platform=$env:PLATFORM",
+            "/t:rebuild",
+            "/p:EnableEnhancedInstructionSet=AdvancedVectorExtensions2",
+            "/p:LIBSNDFILE_INCLUDE=$env:LIBSNDFILE_INCLUDE",
+            "/p:LIBSNDFILE_LIB=$env:LIBSNDFILE_LIB",
+            "/p:FFTW_INCLUDE=$env:FFTW_INCLUDE",
+            "/p:FFTW_LIB=$env:FFTW_LIB",
+            "/p:MUPARSERX_INCLUDE=$env:MUPARSERX_INCLUDE",
+            "/p:MUPARSERX_LIB=$env:MUPARSERX_LIB"
+          )
+
+          foreach ($project in $projects) {
+            Write-Host "`n=== Building $project ==="
+            msbuild $project @buildParams
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "Build failed for $project"
+              exit $LASTEXITCODE
+            }
+          }
+
+      - name: Collect the engine files
+        shell: pwsh
+        run: |
+          $out = "${{ github.workspace }}\engine-x64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $files = @(
+            "Engine\x64\Release\eapo-engine.exe",
+            "EqualizerAPO\x64\Release\EqualizerAPO.dll",
+            "deps\fftw\build\Release\libfftw3.dll",
+            "deps\libsndfile\build\Release\sndfile.dll"
+          )
+          foreach ($f in $files) {
+            $src = "${{ github.workspace }}\$f"
+            if (-not (Test-Path $src)) { Write-Error "Required file not found: $f"; exit 1 }
+            Copy-Item $src -Destination $out
+            Write-Host "Collected: $f"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-x64
+          path: engine-x64/*
+          if-no-files-found: error
+          retention-days: 30
+
+  studio:
+    name: Studio (Electron installer)
+    needs: engine
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-x64
+          path: studio/engine-bin
+
+      - name: Check engine, fetch the Visual C++ runtime for the installer
+        shell: pwsh
+        run: |
+          Get-ChildItem studio/engine-bin | Select-Object Name, Length
+          if (-not (Test-Path studio/engine-bin/eapo-engine.exe)) { Write-Error "eapo-engine.exe is missing"; exit 1 }
+          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile studio/engine-bin/vc_redist.x64.exe
+
+      - name: Test, typecheck and package
+        working-directory: studio
+        shell: pwsh
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+          npm run dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EqualizerAPO-Studio-x64
+          path: studio/dist/*.exe
+          if-no-files-found: error
+          retention-days: 90
