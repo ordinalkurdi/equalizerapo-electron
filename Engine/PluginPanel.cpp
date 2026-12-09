@@ -267,6 +267,12 @@ struct Panel
 	std::atomic<bool> done{false};
 	std::atomic<HWND> hwnd{NULL};
 
+	// Live audio is pushed through the plug-in on its own thread. Doing it from the window thread (WM_TIMER)
+	// meant a heavy plug-in blocked its own painting: its editor crawled exactly while it ran here for the
+	// meters. Display work only, so the thread stays below normal priority.
+	std::thread feedThread;
+	std::atomic<bool> feedRun{false};
+
 	std::unique_ptr<VSTPluginInstance> effect;
 	PluginState last;
 	ULONGLONG lastStatePoll = 0;
@@ -274,6 +280,10 @@ struct Panel
 	// live audio for the plug-in: the signal that enters this slot in the chain, published by the APO
 	// (helpers/LevelTap.cpp). CaptureTap is only a fallback when the APO tap is not available yet.
 	static constexpr int kBlock = 1024;
+	// One slice never processes more than this much audio. After a stall (device change, plug-in that is
+	// slower than real time) the rest is dropped instead of building a backlog of work to chew through.
+	static constexpr double kMaxCatchUp = 0.05;
+	bool canFeed = false; // setupFeeding() accepted the source device, so there is something to feed
 	LevelTap::LevelTapReader levelTap;
 	int tapSlot = -1;
 	bool useTap = false;
@@ -313,6 +323,7 @@ struct Panel
 		for (auto& b : inBuf) inPtr.push_back(b.data());
 		for (auto& b : outBuf) outPtr.push_back(b.data());
 		QueryPerformanceCounter(&lastTick);
+		canFeed = true;
 
 		// Keep a capture open on the source even when the APO tap is used. A capture client keeps the
 		// endpoint (and so the APO) running when the user is not listening; without it, turning Listen
@@ -328,6 +339,8 @@ struct Panel
 	// stream that keeps the APO processing while the user does not listen to the strip.
 	bool startCapture()
 	{
+		if (!canFeed)
+			return false;
 		if (captureActive)
 			return true;
 		if (context.sourceId.empty())
@@ -380,7 +393,7 @@ struct Panel
 	// Pushes the slot's chained input through the plug-in (output discarded: the instance is only for its displays).
 	void feedTap(double dt)
 	{
-		carry += (std::min)(dt, 0.2) * (double)tapRate;
+		carry += (std::min)(dt, kMaxCatchUp) * (double)tapRate;
 		size_t want = (size_t)carry;
 		carry -= (double)want;
 
@@ -414,10 +427,13 @@ struct Panel
 		}
 	}
 
-	// Called from the window thread (timer): pushes the audio that arrived since the last call through the plug-in.
+	// Pushes the audio that arrived since the last call through the plug-in. Runs on feedThread, never on the
+	// window thread: a plug-in that is slow to process must not delay its own editor's paints.
 	// The output is discarded: this instance only exists so that the plug-in's own meters and displays move.
 	void feed()
 	{
+		if (!canFeed)
+			return;
 		LARGE_INTEGER now, freq;
 		QueryPerformanceCounter(&now);
 		QueryPerformanceFrequency(&freq);
@@ -460,7 +476,7 @@ struct Panel
 		}
 		if (!feeding || !captureActive)
 			return;
-		carry += (std::min)(dt, 0.2) * tap.sampleRate();
+		carry += (std::min)(dt, kMaxCatchUp) * tap.sampleRate();
 		size_t want = (size_t)carry;
 		carry -= (double)want;
 
@@ -494,12 +510,47 @@ struct Panel
 		}
 	}
 
+	void feedLoop()
+	{
+		// Display work only: stay below normal so the editor's paints and input always win.
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		while (feedRun)
+		{
+			feed();
+			pollState();
+			Sleep(5); // feed() measures the elapsed time itself, so a coarse sleep only costs a little granularity
+		}
+	}
+
+	void startFeeding()
+	{
+		if (feedRun)
+			return;
+		feedRun = true; // also when there is no source: the thread still reports the plug-in's state
+		feedThread = std::thread([this]() { feedLoop(); });
+	}
+
+	void stopFeeding()
+	{
+		feedRun = false;
+		if (feedThread.joinable())
+			feedThread.join();
+	}
+
+	// Window thread timer: the plug-in editor's idle callback. Many VST2 GUIs animate from here, so it must
+	// never wait for audio processing.
 	void poll()
+	{
+		if (effect)
+			safeIdle(effect.get());
+	}
+
+	// Feeder thread: read the plug-in's state about once per second. Kept on the same thread as process(),
+	// so a chunk read never overlaps the plug-in's processing.
+	void pollState()
 	{
 		if (!effect)
 			return;
-		safeIdle(effect.get());
-		feed();
 		ULONGLONG tickNow = GetTickCount64();
 		if (tickNow - lastStatePoll < 1000) // read the plug-in's state about once per second
 			return;
@@ -600,6 +651,7 @@ struct Panel
 		bringToFront(wnd); // also makes sure the window is really visible (see there) and in front of the Studio window
 		SetTimer(wnd, 1, 15, NULL);
 		ready->set_value(L"");
+		startFeeding(); // after the editor exists and the reply is out: processing never races its creation
 
 		MSG msg;
 		while (GetMessageW(&msg, NULL, 0, 0) > 0)
@@ -609,6 +661,7 @@ struct Panel
 		}
 
 		// final state, then clean up
+		stopFeeding(); // no process() once the window is gone
 		PluginState now;
 		now.liveMonitor = initial.liveMonitor;
 		if (effect && safeRead(effect.get(), now.chunk, now.params) && (now.chunk != last.chunk || now.params != last.params) && onState)
