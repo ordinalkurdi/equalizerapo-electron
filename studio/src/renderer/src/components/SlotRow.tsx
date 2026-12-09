@@ -1,9 +1,12 @@
 import type { ReactElement } from 'react'
 import { useState } from 'react'
 import type { EffectType, Slot } from '../../../shared/types'
-import { EFFECTS, effectLabel, emptySlot } from '../../../shared/effects'
+import { EFFECTS, effectLabel, emptySlot, newUid } from '../../../shared/effects'
+import type { VstPlugin } from '../../../shared/plugins'
+import { SLOT_COUNT } from '../../../shared/types'
 import { slotLines } from '../../../shared/configWriter'
 import { DelayEditor, FileEditor, GraphicEditor, PeqEditor, PreampEditor, TextEditor } from './Editors'
+import { ContextMenu } from './ContextMenu'
 import { EffectMenu } from './EffectMenu'
 import { Icon } from './Icons'
 
@@ -15,12 +18,17 @@ interface Props {
   onToggleOpen: () => void
   onChange: (slot: Slot) => void
   onOpenPanel: () => void
+  plugins: VstPlugin[]
+  onRescanPlugins: () => Promise<void>
+  /** move the slot up (-1) or down (+1) */
+  onMove: (delta: -1 | 1) => void
   /** drag and drop: dropping a slot on another one swaps them */
   dragging: boolean
   dropTarget: boolean
   onDragStart: () => void
   onDragEnter: () => void
-  onDrop: () => void
+  /** `from` = the index carried by the drag itself (the parent's state is only a fallback) */
+  onDrop: (from: number | null) => void
   onDragEnd: () => void
 }
 
@@ -39,17 +47,32 @@ function summary(slot: Slot): string {
   }
 }
 
-export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, onOpenPanel, dragging, dropTarget, onDragStart, onDragEnter, onDrop, onDragEnd }: Props): ReactElement {
-  const [menu, setMenu] = useState(false)
+export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, onOpenPanel, plugins, onRescanPlugins, onMove, dragging, dropTarget, onDragStart, onDragEnter, onDrop, onDragEnd }: Props): ReactElement {
+  const [picker, setPicker] = useState<{ x: number; y: number } | null>(null)
+  const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null)
   const empty = slot.type === null
   const isVst = slot.type === 'vst'
   const set = (p: Partial<Slot>): void => onChange({ ...slot, ...p } as Slot) // keeps the discriminated union intact
 
   const pick = (t: EffectType | null): void => {
-    setMenu(false)
+    setPicker(null)
     if (t === slot.type) return
     onChange(t === null ? emptySlot() : { ...EFFECTS.find((x) => x.type === t)!.create(), enabled: true })
   }
+
+  // a new uid whenever the plug-in changes: an open panel of the old plug-in is closed by the owner of the state
+  const pickPluginPath = (library: string): void => {
+    setPicker(null)
+    onChange({ type: 'vst', enabled: true, uid: newUid(), library, extra: '' })
+  }
+
+  const browse = async (): Promise<void> => {
+    setPicker(null)
+    const file = await window.studio.pickFile('vst')
+    if (file) pickPluginPath(file)
+  }
+
+  const clear = (): void => onChange(emptySlot())
 
   let editor: ReactElement | null = null
   if (open) {
@@ -105,7 +128,8 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
       onDragEnter={onDragEnter}
       onDrop={(e) => {
         e.preventDefault()
-        onDrop()
+        const n = parseInt(e.dataTransfer.getData('text/plain'), 10)
+        onDrop(Number.isInteger(n) ? n : null)
       }}
     >
       <div
@@ -115,19 +139,48 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/plain', String(index))
-          onDragStart()
+          // changing the DOM inside dragstart can make Chromium cancel the drag: update the highlight right after it
+          window.setTimeout(onDragStart, 0)
         }}
         onDragEnd={onDragEnd}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          setCtx({ x: e.clientX, y: e.clientY })
+        }}
       >
         <button className="fl-caret" disabled={empty} onClick={onToggleOpen} title={open ? 'Close editor' : 'Open editor'}>
           {open ? '▾' : '▸'}
         </button>
-        <div className="fl-slot-name" onClick={() => setMenu(!menu)} title="Click to choose the effect">
+        <div
+          className="fl-slot-name"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            setPicker(picker ? null : { x: r.left, y: r.bottom })
+          }}
+          title="Click to choose an effect or a plug-in"
+        >
           {empty ? <i>Slot {index + 1}</i> : <span className="fx-name">{effectLabel(slot.type)}</span>}
           {!empty && !open && <span className="fx-summary">{summary(slot)}</span>}
         </div>
-        {menu && <EffectMenu current={slot.type} onPick={pick} onClose={() => setMenu(false)} />}
+        {picker && (
+          <EffectMenu
+            anchor={picker}
+            current={slot.type}
+            currentLibrary={slot.type === 'vst' ? slot.library : ''}
+            plugins={plugins}
+            onPickEffect={pick}
+            onPickPlugin={(p) => pickPluginPath(p.path)}
+            onBrowse={() => void browse()}
+            onRescan={onRescanPlugins}
+            onClose={() => setPicker(null)}
+          />
+        )}
 
+        {!empty && (
+          <button className="fl-minus" title="Clear this slot" onClick={clear}>
+            −
+          </button>
+        )}
         <button
           className={`fl-roundbtn${panelOpen ? ' on' : ''}`}
           disabled={empty}
@@ -138,6 +191,28 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
         </button>
         <button className={`fl-slot-led${slot.enabled && !empty ? ' on' : ''}`} disabled={empty} title="Enable / disable this effect" onClick={() => set({ enabled: !slot.enabled })} />
       </div>
+      {ctx && (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          onClose={() => setCtx(null)}
+          items={
+            empty
+              ? [{ label: 'Choose effect or plug-in...', onClick: () => setPicker({ x: ctx.x, y: ctx.y }) }]
+              : [
+                  isVst
+                    ? { label: 'Open plug-in panel', onClick: onOpenPanel, disabled: !(slot.type === 'vst' && slot.library.trim()) }
+                    : { label: open ? 'Close editor' : 'Edit', onClick: onToggleOpen },
+                  { label: slot.enabled ? 'Disable' : 'Enable', onClick: () => set({ enabled: !slot.enabled }) },
+                  { label: 'Replace...', onClick: () => setPicker({ x: ctx.x, y: ctx.y }) },
+                  { label: 'Clear slot', onClick: clear },
+                  { separator: true },
+                  { label: 'Move up', onClick: () => onMove(-1), disabled: index === 0 },
+                  { label: 'Move down', onClick: () => onMove(1), disabled: index === SLOT_COUNT - 1 }
+                ]
+          }
+        />
+      )}
       {editor && <div className="fl-slot-editor">{editor}</div>}
     </div>
   )

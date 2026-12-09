@@ -31,6 +31,15 @@ the effects run through the Windows APO, like in the original Equalizer APO.
 * **Slots:** click the name to choose the effect, the triangle opens the built-in editor. The **round button** at the right
   of a VST slot **opens the plug-in's own panel** (a native window in the helper process); parameter changes are saved
   into the slot (`ChunkData "..."`) and therefore into the strip's config and heard immediately.
+* **Choosing a plug-in:** click a slot name to open the picker: a search box, the built-in effects and every **installed VST
+  plug-in** (VST3 and VST2, 64 bit) with a `Rescan` link and `Browse for a plug-in file...`. The list comes from the
+  standard folders - VST3: `%CommonProgramFiles%\VST3` and `%LOCALAPPDATA%\Programs\Common Files\VST3` (also vendor
+  sub folders and `.vst3` bundles); VST2: `%ProgramFiles%\VSTPlugins`, `%ProgramFiles%\Steinberg\VSTPlugins`,
+  `%CommonProgramFiles%\VST2` / `Steinberg\VST2` and the folder registered in `HKLM\SOFTWARE\VST\VSTPluginsPath`.
+  Files are checked by reading their PE header (must be 64 bit; a VST2 DLL must export `VSTPluginMain` or `main`), so helper
+  DLLs in those folders do not show up. The result is cached; `Rescan` scans again.
+* **Clear a slot:** the `-` button at the right of a filled slot (it also closes the plug-in's panel).
+* **Right-click a slot:** open the plug-in panel (or the editor), enable / disable, replace, clear, move up / down.
 * **Reorder slots:** drag a slot onto another one and they swap (onto an empty slot = move). Open plug-in panels and
   editors follow their slot, because slots are identified by an id and not by their position.
 * **Plug-in panels:** the window is *owned* by the Studio window (so it always stays in front of it), opens next to the

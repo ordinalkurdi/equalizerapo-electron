@@ -143,11 +143,29 @@ button { font: inherit; color: inherit; }
 .fl-slot.dragging { opacity: 0.4; }
 .fl-slot.drop-target .fl-slot-row { box-shadow: inset 0 2px 0 var(--led), inset 0 -2px 0 var(--led); background: #55603f; }
 
-.menu { position: absolute; left: 18px; top: 20px; z-index: 30; min-width: 190px; background: #2b3034; border: 1px solid #12161a; box-shadow: 0 4px 14px #0008; padding: 2px 0; }
+.menu { position: fixed; z-index: 100; min-width: 190px; background: #2b3034; border: 1px solid #12161a; box-shadow: 0 6px 18px #000a; padding: 2px 0; display: flex; flex-direction: column; }
 .menu-item { padding: 4px 12px; cursor: pointer; color: #dfe5e9; }
 .menu-item:hover { background: var(--led); color: #10180a; }
 .menu-item.current { color: var(--led); }
 .menu-item.current:hover { color: #10180a; }
+.menu-item.disabled { color: #6c767d; cursor: default; }
+.menu-item.disabled:hover { background: transparent; color: #6c767d; }
+.menu.ctx { min-width: 200px; }
+.menu-search { margin: 6px; padding: 4px 6px; flex: none; }
+.menu-list { overflow-y: auto; flex: 1; min-height: 0; }
+.menu-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px 2px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; }
+.menu-link { background: transparent; border: none; color: #9bc84a; cursor: pointer; font-size: 10px; padding: 0; text-transform: none; letter-spacing: 0; }
+.menu-link:hover:not(:disabled) { color: var(--led); text-decoration: underline; }
+.menu-empty { padding: 6px 12px; color: var(--muted); }
+.menu-item.plugin { display: flex; align-items: baseline; gap: 8px; }
+.plugin-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-folder { color: #7f8a91; font-size: 10px; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item:hover .plugin-folder { color: #3b4a1a; }
+.fmt { font-size: 9px; font-weight: 700; padding: 0 4px; border-radius: 2px; flex: none; }
+.fmt.v3 { background: #3d9bd9; color: #07141d; }
+.fmt.v2 { background: #8a949b; color: #14181b; }
+.fl-minus { width: 16px; height: 16px; flex: none; display: grid; place-items: center; padding: 0 0 2px; font-size: 15px; line-height: 1; background: transparent; border: 1px solid transparent; border-radius: 2px; color: #7d868d; cursor: pointer; }
+.fl-minus:hover { color: #fff; background: #7a3030; border-color: #12161a; }
 .menu-sep { height: 1px; background: #3d4449; margin: 2px 0; }
 
 

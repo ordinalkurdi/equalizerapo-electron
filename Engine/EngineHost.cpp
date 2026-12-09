@@ -291,6 +291,15 @@ int wmain(int argc, wchar_t** argv)
 	if (argc >= 2 && std::wstring(argv[1]) == L"--apo")
 		return eapo::apoHelperMain(argc, argv); // elevated one-shot: install / uninstall the APO on a device
 
+	// Per-monitor DPI awareness: without it Windows virtualizes the cursor position and the monitor rectangles, so a panel
+	// would open at the wrong place on scaled / mixed-DPI displays and plug-in GUIs would be blurry.
+	if (HMODULE user32 = GetModuleHandleW(L"user32.dll"))
+	{
+		using SetCtxFn = BOOL(WINAPI*)(HANDLE);
+		if (SetCtxFn fn = reinterpret_cast<SetCtxFn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")))
+			fn((HANDLE)-4); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+	}
+
 	CoInitializeEx(NULL, COINIT_MULTITHREADED);
 	_setmode(_fileno(stdout), _O_BINARY); // no CRLF translation: the protocol is LF terminated
 

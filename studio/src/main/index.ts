@@ -7,6 +7,8 @@ import type { Engine } from './engine/Engine'
 import { MockEngine } from './engine/MockEngine'
 import { NativeEngine } from './engine/NativeEngine'
 import { Store } from './store'
+import { defaultDirs, demoPlugins, envDirs, registeredVst2Dirs, scanPlugins } from './plugins'
+import type { VstPlugin } from '../shared/plugins'
 
 // ---- command line (also used by the automated screenshot test) -----------------------------------------
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -108,6 +110,14 @@ app.whenReady().then(async () => {
     if (action === 'minimize') win.minimize()
     else if (action === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize()
     else win.close()
+  })
+  let pluginCache: VstPlugin[] | null = null
+  ipcMain.handle('plugins', async (_e, rescan: boolean) => {
+    if (pluginCache && !rescan) return pluginCache
+    const dirs = envDirs() ?? defaultDirs(await registeredVst2Dirs())
+    // no Windows (UI development) and no folders given: a sample list instead of an empty one
+    pluginCache = process.platform !== 'win32' && !envDirs() ? demoPlugins() : scanPlugins(dirs)
+    return pluginCache
   })
   ipcMain.handle('pickFile', async (_e, kind: 'ir' | 'vst') => {
     const filters =

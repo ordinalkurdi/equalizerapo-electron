@@ -76,6 +76,8 @@ export interface PanelRequest {
   sourceIsCapture: boolean
 }
 
+import type { VstPlugin } from './plugins'
+
 export interface AppState {
   strips: Strip[]
   selected: string // strip id or ''
@@ -96,6 +98,8 @@ export interface StudioApi {
   savePreset(name: string, strip: Strip): Promise<boolean>
   loadPreset(name: string): Promise<Pick<Strip, 'slots' | 'volumeDb'> | null>
   pickFile(kind: 'ir' | 'vst'): Promise<string | null>
+  /** installed VST plug-ins (scanned in the standard folders; cached, `rescan` scans again) */
+  plugins(rescan?: boolean): Promise<VstPlugin[]>
   /** open the plug-in's own window (VST2 / VST3) next to the mouse cursor. Rejects with a readable error. */
   openPanel(request: PanelRequest): Promise<void>
   closePanel(stripId: string, slotKey: string): Promise<void>

@@ -149,11 +149,16 @@ namespace
 		}
 	}
 
-	bool safeProcess(VSTPluginInstance* effect, float** in, float** out, int frames)
+	bool safeProcess(VSTPluginInstance* effect, float** in, float** out, int frames, bool replacing)
 	{
 		__try
 		{
-			effect->process(in, out, frames);
+			// same choice as VSTPluginFilter: processReplacing when the plug-in has it (many VST2 plug-ins leave the
+			// old accumulating process() empty, so their meters would never move)
+			if (replacing)
+				effect->processReplacing(in, out, frames);
+			else
+				effect->process(in, out, frames);
 			return true;
 		}
 		__except (EXCEPTION_EXECUTE_HANDLER)
@@ -177,6 +182,11 @@ namespace
 	// refused for a process that did not receive the last input, so attach to the foreground thread for a moment.
 	void bringToFront(HWND wnd)
 	{
+		// The engine is started by Node with windowHide, i.e. STARTUPINFO says SW_HIDE and Windows applies that to the
+		// FIRST ShowWindow() call of the process - the first panel would stay invisible (or end up behind everything).
+		// SWP_SHOWWINDOW is not affected by it.
+		if (!IsWindowVisible(wnd))
+			SetWindowPos(wnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 		HWND fg = GetForegroundWindow();
 		DWORD fgThread = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
 		DWORD me = GetCurrentThreadId();
@@ -323,7 +333,11 @@ struct Panel
 				for (size_t i = 0; i < n; i++)
 					inBuf[c][i] = interleaved[i * srcCh + sc];
 			}
-			if (!safeProcess(effect.get(), inPtr.data(), outPtr.data(), (int)n))
+			const bool replacing = effect->canReplacing();
+			if (!replacing) // the old process() adds to its output buffers
+				for (auto& b : outBuf)
+					std::fill(b.begin(), b.begin() + n, 0.0f);
+			if (!safeProcess(effect.get(), inPtr.data(), outPtr.data(), (int)n, replacing))
 			{
 				feeding = false; // the plug-in crashed while processing: stop feeding it
 				return;
@@ -435,7 +449,7 @@ struct Panel
 
 		clampToMonitor(wnd, cursor, true); // next to the mouse cursor
 		ShowWindow(wnd, SW_SHOWNORMAL);
-		bringToFront(wnd);
+		bringToFront(wnd); // also makes sure the window is really visible (see there) and in front of the Studio window
 		SetTimer(wnd, 1, 15, NULL);
 		ready->set_value(L"");
 

@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
 import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
 import { stripToConfig } from '../../../shared/configWriter'
+import type { VstPlugin } from '../../../shared/plugins'
 import { Icon } from './Icons'
 import { NumField } from './NumField'
 import { SlotRow } from './SlotRow'
@@ -17,6 +18,8 @@ interface Props {
   onPatch: (patch: Partial<Strip>) => void
   onOpenPanel: (index: number) => void
   onSwapSlots: (a: number, b: number) => void
+  plugins: VstPlugin[]
+  onRescanPlugins: () => Promise<void>
 }
 
 export function FlRightPanel(p: Props): ReactElement {
@@ -112,10 +115,11 @@ export function FlRightPanel(p: Props): ReactElement {
               setDragFrom(null)
               setDragOver(null)
             }}
-            onDrop={() => {
-              if (dragFrom !== null && dragFrom !== i) {
-                p.onSwapSlots(dragFrom, i)
-                setOpen(open === dragFrom ? i : open === i ? dragFrom : open) // the open editor follows its slot
+            onDrop={(carried) => {
+              const from = carried ?? dragFrom // the index travels with the drag, so a re-render can not lose it
+              if (from !== null && from !== i) {
+                p.onSwapSlots(from, i)
+                setOpen(open === from ? i : open === i ? from : open) // the open editor follows its slot
               }
               setDragFrom(null)
               setDragOver(null)
@@ -123,6 +127,12 @@ export function FlRightPanel(p: Props): ReactElement {
             onToggleOpen={() => setOpen(open === i ? null : i)}
             onChange={(s) => p.onSlotChange(i, s)}
             onOpenPanel={() => p.onOpenPanel(i)}
+            plugins={p.plugins}
+            onRescanPlugins={p.onRescanPlugins}
+            onMove={(delta) => {
+              p.onSwapSlots(i, i + delta)
+              setOpen(open === i ? i + delta : open === i + delta ? i : open) // the open editor follows its slot
+            }}
           />
         ))}
       </div>

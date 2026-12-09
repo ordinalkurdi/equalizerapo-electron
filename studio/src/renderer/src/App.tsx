@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
 import { newStrip, swapSlots } from '../../shared/effects'
+import type { VstPlugin } from '../../shared/plugins'
 import { setLevels } from './levelStore'
 import { FlRightPanel } from './components/FlRightPanel'
 import { FlStrip } from './components/FlStrip'
@@ -12,6 +13,7 @@ export function App(): ReactElement {
   const [state, setState] = useState<AppState | null>(null)
   const [devices, setDevices] = useState<PhysicalDevice[]>([])
   const [presets, setPresets] = useState<string[]>([])
+  const [plugins, setPlugins] = useState<VstPlugin[]>([])
   const [status, setStatus] = useState<EngineStatus | null>(null)
   const [message, setMessage] = useState('')
   const [hint, setHint] = useState('')
@@ -36,6 +38,7 @@ export function App(): ReactElement {
     })
     void s.devices().then(setDevices)
     void s.presets().then(setPresets)
+    void s.plugins().then(setPlugins)
     void s.status().then(setStatus)
     const offs = [
       s.onLevels(setLevels),
@@ -250,6 +253,8 @@ export function App(): ReactElement {
             patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))
           }}
           onSwapSlots={(a, b) => selected && patchStrip(selected.id, (s) => ({ slots: swapSlots(s.slots, a, b) }))}
+          plugins={plugins}
+          onRescanPlugins={async () => setPlugins(await window.studio.plugins(true))}
           onChooseListen={(d) => selected && void chooseListen(selected, d)}
           onPatch={(patch) => selected && patchStrip(selected.id, patch)}
           onOpenPanel={(i) => selected && void openPanel(selected, i)}

@@ -48,6 +48,10 @@ separate `VSTPluginInstance` (the instance that processes audio lives inside Win
 * is placed next to the mouse cursor and clamped to that monitor's work area,
 * receives live audio: `Engine/CaptureTap.cpp` records the strip's device (WASAPI loopback / capture) and the window's
   timer pushes it through the plug-in (`prepareForProcessing`, `process`, output discarded) so its displays move,
+* is made visible with `SWP_SHOWWINDOW` as well: the engine is spawned hidden (`windowHide`), and Windows applies that
+  `SW_HIDE` to the first `ShowWindow` call of the process. The engine is per-monitor DPI aware, so the cursor position,
+  the monitor work area and the plug-in's pixel size agree on scaled / mixed-DPI displays,
+* feeds VST2 plug-ins through `processReplacing` (like the real filter); the old accumulating `process` is empty in many plug-ins,
 * reports parameter changes as `ChunkData "..."` once per second, keyed by the slot's id (`uid`) so swapping slots
   while a panel is open is safe.
 

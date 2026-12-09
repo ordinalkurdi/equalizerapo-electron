@@ -19,6 +19,7 @@ const api: StudioApi = {
   savePreset: (n, s) => ipcRenderer.invoke('preset:save', n, s),
   loadPreset: (n) => ipcRenderer.invoke('preset:load', n),
   pickFile: (k) => ipcRenderer.invoke('pickFile', k),
+  plugins: (rescan) => ipcRenderer.invoke('plugins', !!rescan),
   openPanel: (req) => ipcRenderer.invoke('panel:open', req),
   closePanel: (id, slotKey) => ipcRenderer.invoke('panel:close', id, slotKey),
   windowControl: (a) => ipcRenderer.invoke('window:control', a),
