@@ -1,6 +1,8 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 0ce8df2..0fa3fc2 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -231,10 +231,12 @@
+@@ -231,10 +231,12 @@ jobs:
          working-directory: studio
          shell: pwsh
          run: |
@@ -17,139 +19,76 @@
  
        - uses: actions/upload-artifact@v4
          with:
---- a/studio/src/main/engine/NativeEngine.ts
-+++ b/studio/src/main/engine/NativeEngine.ts
-@@ -6,6 +6,16 @@
- 
- const APO_TIMEOUT_MS = 200000
- 
-+/**
-+ * Windows cannot execute a .js/.cjs/.mjs file directly (spawn fails with EFTYPE), so script engines
-+ * are handed to the Node/Electron binary instead. Real engines (eapo-engine.exe) are spawned as-is.
-+ */
-+export function engineSpawn(exePath: string, args: string[] = []): { command: string; args: string[]; env?: NodeJS.ProcessEnv } {
-+  if (!/\.[cm]?js$/i.test(exePath)) return { command: exePath, args }
-+  // ELECTRON_RUN_AS_NODE makes process.execPath behave like node when the app runs in Electron.
-+  return { command: process.execPath, args: [exePath, ...args], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
-+}
-+
- interface Pending {
-   resolve: (v: any) => void
-   reject: (e: Error) => void
-@@ -24,9 +34,10 @@
-   private pending = new Map<number, Pending>()
-   private closed = false
- 
--  constructor(exePath: string) {
-+  constructor(exePath: string, args: string[] = []) {
-     super()
--    this.proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-+    const cmd = engineSpawn(exePath, args)
-+    this.proc = spawn(cmd.command, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cmd.env })
-     const rl = createInterface({ input: this.proc.stdout })
-     rl.on('line', (line) => this.onLine(line))
-     this.proc.stderr.on('data', (d) => console.error('[engine]', String(d).trimEnd()))
---- a/studio/tests/engine.test.ts
-+++ b/studio/tests/engine.test.ts
-@@ -1,10 +1,10 @@
--import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
- import { tmpdir } from 'node:os'
- import { join } from 'node:path'
- import { describe, expect, it } from 'vitest'
- import { Controller } from '../src/main/controller'
- import { MockEngine } from '../src/main/engine/MockEngine'
--import { NativeEngine } from '../src/main/engine/NativeEngine'
-+import { engineSpawn, NativeEngine } from '../src/main/engine/NativeEngine'
- import { Store } from '../src/main/store'
- import { newStrip } from '../src/shared/effects'
- 
-@@ -21,6 +21,18 @@
+diff --git a/Engine/ApoSupport.cpp b/Engine/ApoSupport.cpp
+index b766510..928986c 100644
+--- a/Engine/ApoSupport.cpp
++++ b/Engine/ApoSupport.cpp
+@@ -63,6 +63,44 @@ std::wstring guidFromEndpointId(const std::wstring& endpointId)
+ 	return endpointId.substr(open, close - open + 1);
  }
  
- describe('NativeEngine (line protocol)', () => {
-+  it('starts script engines through Node (Windows cannot spawn a .cjs file directly)', () => {
-+    const script = join(__dirname, 'fake-engine.cjs')
-+    expect(engineSpawn(script)).toEqual({
-+      command: process.execPath,
-+      args: [script],
-+      env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' })
-+    })
-+    const exe = 'C:\\Program Files\\EqualizerAPO\\eapo-engine.exe'
-+    expect(engineSpawn(exe)).toEqual({ command: exe, args: [] })
-+    expect(engineSpawn(exe, ['--flag'])).toEqual({ command: exe, args: ['--flag'] })
-+  })
++// DeviceAPOInfo addresses the device by its MMDevices registry key, which is the whole endpoint id
++// ("{0.0.0.00000000}.{guid}") - the bare {guid} only exists as a property value inside it. Handing it a bare GUID
++// made it fall back to the Capture tree, so an install went to a key Windows never loads: the effects then
++// never applied on that device (typical for a newly connected one), while the app verified its own bogus keys.
++// Accept the bare GUID from older callers and resolve it to the endpoint id it belongs to.
++std::wstring resolveEndpointId(std::wstring id)
++{
++	while (!id.empty() && (id[0] == L'"' || id[0] == L' '))
++		id.erase(0, 1);
++	while (!id.empty() && (id.back() == L'"' || id.back() == L' ' || id.back() == L'\r' || id.back() == L'\n'))
++		id.pop_back();
++	if (id.empty())
++		return id;
 +
-   it('lists devices, listens and stops', async () => {
-     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
-     try {
-@@ -224,6 +236,27 @@
-     expect(store.loadPreset('P')?.slots[0].uid).not.toBe('keep-me') // a preset must not share uids with a strip
-   })
- 
-+  it('writes the APO config only when the text changed (the APO reloads on every write)', () => {
-+    const store = tmp()
-+    const s = strip('w1')
-+    store.save({ strips: [s], selected: 'w1' })
-+    const file = store.configPath(s)
-+    const apo = join(store.apoDir, 'config.txt')
-+    const before = { file: readFileSync(file, 'utf8'), apo: readFileSync(apo, 'utf8') }
-+    // atomicWrite() renames a new file over the old one, so an unchanged save keeps the inode
-+    const ticks = { file: statSync(file).ino, apo: statSync(apo).ino }
++	// already a full endpoint id ("{0.0....}.{guid}")?
++	if (id.find(L'.') != std::wstring::npos && id.find(L"{0.0.") == 0)
++		return id;
 +
-+    store.save({ strips: [s], selected: 'w1' })
-+    expect(statSync(file).ino).toBe(ticks.file)
-+    expect(statSync(apo).ino).toBe(ticks.apo)
-+
-+    s.volumeDb = 1.5 // a real change is written
-+    store.save({ strips: [s], selected: 'w1' })
-+    expect(statSync(file).ino).not.toBe(ticks.file)
-+    expect(readFileSync(file, 'utf8')).toContain('Preamp: 1.5 dB')
-+    expect(readFileSync(apo, 'utf8')).toBe(before.apo)
-+  })
-+
-   it('round-trips state and presets, and fills fields that older files do not have', () => {
-     const store = tmp()
-     const s = strip('a')
---- a/studio/src/main/store.ts
-+++ b/studio/src/main/store.ts
-@@ -13,6 +13,20 @@
-   renameSync(tmp, file)
- }
- 
-+/**
-+ * Equalizer APO watches these files and rebuilds the device's whole filter chain on every change
-+ * (which recreates the plug-in instances and restarts their analyzers). The app saves the complete
-+ * state on every edit, so writing unchanged text would reload the chain for nothing.
-+ */
-+function writeIfChanged(file: string, text: string): void {
-+  try {
-+    if (readFileSync(file, 'utf8') === text) return
-+  } catch {
-+    // not written yet
-+  }
-+  atomicWrite(file, text)
++	const std::wstring bare = guidFromEndpointId(id);
++	for (const wchar_t* tree : {L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
++		 L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture"})
++	{
++		try
++		{
++			for (const std::wstring& key : RegistryHelper::enumSubKeys(tree))
++			{
++				if (key.size() >= bare.size() &&
++					_wcsicmp(key.c_str() + (key.size() - bare.size()), bare.c_str()) == 0)
++					return key; // the subkey name without its parent path
++			}
++		}
++		catch (...)
++		{
++		}
++	}
++	return id;
 +}
 +
- /** Everything lives under one data directory:  studio.json, presets/<name>.json, devices/<id>/config.txt */
- export class Store {
-   constructor(readonly dir: string) {
-@@ -44,13 +58,13 @@
-       lines.push(`Device: ${guid}`, `Include: ${this.configPath(s)}`)
-     }
-     lines.push('Device: all')
--    atomicWrite(join(this.apoDir, 'config.txt'), lines.join('\n') + '\n')
-+    writeIfChanged(join(this.apoDir, 'config.txt'), lines.join('\n') + '\n')
-   }
+ ApoStatus apoStatus(const std::wstring& endpointId)
+ {
+ 	ApoStatus st;
+@@ -78,7 +116,8 @@ ApoStatus apoStatus(const std::wstring& endpointId)
+ 	try
+ 	{
+ 		DeviceAPOInfo info;
+-		st.installed = info.load(guidFromEndpointId(endpointId)) && info.isInstalled() && !info.isEnhancementsDisabled();
++		// the whole endpoint id, see resolveEndpointId()
++		st.installed = info.load(resolveEndpointId(endpointId)) && info.isInstalled() && !info.isEnhancementsDisabled();
+ 	}
+ 	catch (...)
+ 	{
+@@ -118,7 +157,7 @@ int apoHelperMain(int argc, wchar_t** argv)
+ 	if (argc < 4)
+ 		return 4;
+ 	const std::wstring action = argv[2];
+-	const std::wstring guid = guidFromEndpointId(argv[3]);
++	const std::wstring guid = resolveEndpointId(argv[3]); // whole endpoint id, see resolveEndpointId()
+ 	CoInitializeEx(NULL, COINIT_MULTITHREADED);
  
-   writeConfig(strip: Strip): void {
-     rmSync(join(this.dir, 'devices', strip.id), { recursive: true, force: true }) // location used by older versions
-     mkdirSync(dirname(this.configPath(strip)), { recursive: true })
--    atomicWrite(this.configPath(strip), stripToConfig(strip))
-+    writeIfChanged(this.configPath(strip), stripToConfig(strip))
-   }
- 
-   load(): AppState {
+ 	try
+diff --git a/Engine/PluginPanel.cpp b/Engine/PluginPanel.cpp
+index dfbff02..bfb08b4 100644
 --- a/Engine/PluginPanel.cpp
 +++ b/Engine/PluginPanel.cpp
 @@ -13,6 +13,7 @@
@@ -160,7 +99,7 @@
  #include "PluginPanel.h"
  
  namespace eapo
-@@ -317,6 +318,9 @@
+@@ -317,6 +318,9 @@ struct Panel
  			return;
  		RECT r = {0, 0, w, h};
  		AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(wnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(wnd, GWL_EXSTYLE));
@@ -170,7 +109,7 @@
  		SetWindowPos(wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
  		clampToMonitor(wnd, cursor, false); // a plug-in that grows must not leave the screen
  	}
-@@ -536,13 +540,112 @@
+@@ -536,13 +540,112 @@ struct Panel
  		}
  	}
  
@@ -283,7 +222,7 @@
  			pollState();
  			Sleep(5); // feed() measures the elapsed time itself, so a coarse sleep only costs a little granularity
  		}
-@@ -636,6 +739,7 @@
+@@ -636,6 +739,7 @@ struct Panel
  	void run(std::promise<std::wstring>* ready)
  	{
  		OleInitialize(NULL); // plug-in GUIs expect an STA (drag and drop, ...)
@@ -291,7 +230,7 @@
  
  		static std::once_flag once;
  		std::call_once(once, []() {
-@@ -723,13 +827,16 @@
+@@ -723,13 +827,16 @@ struct Panel
  		}
  
  		MSG msg;
@@ -309,7 +248,7 @@
  			}
  		}
  		else
-@@ -739,10 +846,10 @@
+@@ -739,10 +846,10 @@ struct Panel
  				DWORD wait = MsgWaitForMultipleObjectsEx(1, &idleTimer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
  				if (wait == WAIT_FAILED)
  					break;
@@ -324,7 +263,7 @@
  				bool quit = false;
  				while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
  				{
-@@ -752,10 +859,22 @@
+@@ -752,10 +859,22 @@ struct Panel
  						break;
  					}
  					TranslateMessage(&msg);
@@ -348,9 +287,11 @@
  			}
  			CancelWaitableTimer(idleTimer);
  			CloseHandle(idleTimer);
+diff --git a/helpers/VST3Host.cpp b/helpers/VST3Host.cpp
+index 53b7b1b..3ebdb91 100644
 --- a/helpers/VST3Host.cpp
 +++ b/helpers/VST3Host.cpp
-@@ -464,6 +464,7 @@
+@@ -464,6 +464,7 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
  		std::lock_guard<std::mutex> lock(pendingMutex);
  		pending.push_back(std::make_pair(id, value));
  		pendingCount.store((int)pending.size());
@@ -358,7 +299,7 @@
  		return kResultOk;
  	}
  	tresult PLUGIN_API endEdit(ParamID) override
-@@ -565,11 +566,17 @@
+@@ -565,11 +566,17 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
  	// in lockstep with the audio thread and race its own timer, which is what killed the frame rate of
  	// VST3 analyzers. run() only queues them; applyGuiUpdates() delivers them on the UI thread.
  	std::mutex outParamMutex;
@@ -378,7 +319,7 @@
  
  	std::function<void()> automateFunc;
  	std::function<void(int, int)> resizeFunc;
-@@ -842,13 +849,11 @@
+@@ -842,13 +849,11 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
  		if (controller && outChanges.used > 0)
  		{
  			std::lock_guard<std::mutex> lock(outParamMutex);
@@ -393,7 +334,7 @@
  			}
  		}
  	}
-@@ -880,34 +885,53 @@
+@@ -880,34 +885,53 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
  
  	// UI thread only: hand the processor's output parameters to the controller and refresh the cached
  	// controller state. Called from the panel's idle tick, never from the audio thread.
@@ -450,3 +391,611 @@
  	}
  
  	void shutdown()
+diff --git a/studio/src/main/controller.ts b/studio/src/main/controller.ts
+index 3c4df99..fa79b6a 100644
+--- a/studio/src/main/controller.ts
++++ b/studio/src/main/controller.ts
+@@ -1,5 +1,5 @@
+ import { EventEmitter } from 'node:events'
+-import type { AssignResult, EngineStatus, Strip } from '../shared/types'
++import type { ApoState, AssignResult, EngineStatus, PhysicalDevice, Strip } from '../shared/types'
+ import type { Engine, PanelOptions } from './engine/Engine'
+ import { Store } from './store'
+ 
+@@ -14,6 +14,9 @@ export class Controller extends EventEmitter {
+   private strips: Strip[] = []
+   private crashed = false
+   private lastStatus = ''
++  private deviceKey = '' // ids of the devices seen last: '' = not looked yet
++  private deviceIds = new Set<string>() // the ids themselves, to see what was just added
++  private applyTried = new Set<string>() // endpoints we already installed for in this run (no UAC loops)
+ 
+   constructor(
+     private engine: Engine,
+@@ -50,6 +53,39 @@ export class Controller extends EventEmitter {
+       this.lastStatus = key
+       this.emit('status', s)
+     }
++    await this.watchDevices()
++  }
++
++  /**
++   * Devices come and go while the app runs. A device that Windows has just added (or re-created with a new
++   * endpoint id) has no Equalizer APO yet, so the effects of its strip would silently do nothing. Notice the
++   * change, tell the window so its list is fresh, and install the APO where a strip points at a new device.
++   */
++  private async watchDevices(): Promise<void> {
++    let list: PhysicalDevice[]
++    try {
++      list = await this.engine.devices()
++    } catch {
++      return // engine not up (yet)
++    }
++    const key = list.map((d) => d.id).sort().join('|')
++    if (key === this.deviceKey) return
++    const first = this.deviceKey === ''
++    this.deviceKey = key
++
++    const present = new Set(list.map((d) => d.id))
++    const added = [...present].filter((id) => !this.deviceIds.has(id))
++    this.deviceIds = present
++    for (const id of [...this.applyTried]) if (!present.has(id)) this.applyTried.delete(id) // allow a retry later
++    if (first) return // app start: restoreAll() applies everything already
++
++    this.emit('devices', list)
++    for (const s of this.strips) {
++      if (!s.physicalId || !added.includes(s.physicalId) || this.applyTried.has(s.physicalId)) continue
++      this.applyTried.add(s.physicalId)
++      const r = await this.assign(s)
++      this.emit('message', r.ok ? `Effects are active on the new device "${s.physicalName}".` : `"${s.name}": ${r.error}`)
++    }
+   }
+ 
+   private withStrip(strip: Strip): Strip[] {
+@@ -110,6 +146,24 @@ export class Controller extends EventEmitter {
+     }
+   }
+ 
++  /**
++   * What Windows does with this device right now. The window uses it to tell "the effects are in the signal"
++   * from "the APO is missing / broken here", and offers the manual "Apply to APO" for the second case.
++   */
++  async apoState(physicalId: string): Promise<ApoState> {
++    if (!physicalId) return { ready: false, applied: false, needsRepair: false }
++    try {
++      const st = await this.engine.apoStatus(physicalId)
++      return {
++        ready: st.registered && st.audioDgOk,
++        applied: st.installed && !st.needsRepair && same(st.configPath, this.store.apoDir),
++        needsRepair: st.needsRepair
++      }
++    } catch {
++      return { ready: false, applied: false, needsRepair: false }
++    }
++  }
++
+   /** (re)starts listening to the strip on its listen output; stops when no output is chosen */
+   async listen(strip: Strip): Promise<AssignResult> {
+     await this.release(strip.id)
+diff --git a/studio/src/main/engine/NativeEngine.ts b/studio/src/main/engine/NativeEngine.ts
+index b0c7b24..f6b6da7 100644
+--- a/studio/src/main/engine/NativeEngine.ts
++++ b/studio/src/main/engine/NativeEngine.ts
+@@ -6,6 +6,16 @@ import type { ApoStatus, Engine, ListenOptions, PanelOptions } from './Engine'
+ 
+ const APO_TIMEOUT_MS = 200000
+ 
++/**
++ * Windows cannot execute a .js/.cjs/.mjs file directly (spawn fails with EFTYPE), so script engines
++ * are handed to the Node/Electron binary instead. Real engines (eapo-engine.exe) are spawned as-is.
++ */
++export function engineSpawn(exePath: string, args: string[] = []): { command: string; args: string[]; env?: NodeJS.ProcessEnv } {
++  if (!/\.[cm]?js$/i.test(exePath)) return { command: exePath, args }
++  // ELECTRON_RUN_AS_NODE makes process.execPath behave like node when the app runs in Electron.
++  return { command: process.execPath, args: [exePath, ...args], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
++}
++
+ interface Pending {
+   resolve: (v: any) => void
+   reject: (e: Error) => void
+@@ -24,9 +34,10 @@ export class NativeEngine extends EventEmitter implements Engine {
+   private pending = new Map<number, Pending>()
+   private closed = false
+ 
+-  constructor(exePath: string) {
++  constructor(exePath: string, args: string[] = []) {
+     super()
+-    this.proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
++    const cmd = engineSpawn(exePath, args)
++    this.proc = spawn(cmd.command, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cmd.env })
+     const rl = createInterface({ input: this.proc.stdout })
+     rl.on('line', (line) => this.onLine(line))
+     this.proc.stderr.on('data', (d) => console.error('[engine]', String(d).trimEnd()))
+diff --git a/studio/src/main/index.ts b/studio/src/main/index.ts
+index bf907fd..b192677 100644
+--- a/studio/src/main/index.ts
++++ b/studio/src/main/index.ts
+@@ -104,6 +104,7 @@ app.whenReady().then(async () => {
+   ipcMain.handle('devices', () => controller.devices())
+   ipcMain.handle('status', () => controller.status())
+   ipcMain.handle('assign', (_e, strip: Strip) => controller.assign(strip))
++  ipcMain.handle('apo:state', (_e, physicalId: string) => controller.apoState(physicalId))
+   ipcMain.handle('listen', (_e, strip: Strip) => controller.listen(strip))
+   ipcMain.handle('release', (_e, id: string) => controller.release(id))
+   ipcMain.handle('presets', () => store.presets())
+@@ -145,6 +146,7 @@ app.whenReady().then(async () => {
+   controller.on('levels', (l) => send('levels', l))
+   controller.on('status', (s) => send('status', s))
+   controller.on('message', (m) => send('message', m))
++  controller.on('devices', () => void controller.devices().then((d) => send('devices', d)))
+   controller.on('panel', (id: string, slotKey: string, extra: string) => send('panel:state', id, slotKey, extra))
+   controller.on('panelClosed', (id: string, slotKey: string) => send('panel:closed', id, slotKey))
+ 
+diff --git a/studio/src/main/store.ts b/studio/src/main/store.ts
+index 3dfdc17..04034c3 100644
+--- a/studio/src/main/store.ts
++++ b/studio/src/main/store.ts
+@@ -13,6 +13,20 @@ function atomicWrite(file: string, text: string): void {
+   renameSync(tmp, file)
+ }
+ 
++/**
++ * Equalizer APO watches these files and rebuilds the device's whole filter chain on every change
++ * (which recreates the plug-in instances and restarts their analyzers). The app saves the complete
++ * state on every edit, so writing unchanged text would reload the chain for nothing.
++ */
++function writeIfChanged(file: string, text: string): void {
++  try {
++    if (readFileSync(file, 'utf8') === text) return
++  } catch {
++    // not written yet
++  }
++  atomicWrite(file, text)
++}
++
+ /** Everything lives under one data directory:  studio.json, presets/<name>.json, devices/<id>/config.txt */
+ export class Store {
+   constructor(readonly dir: string) {
+@@ -44,13 +58,13 @@ export class Store {
+       lines.push(`Device: ${guid}`, `Include: ${this.configPath(s)}`)
+     }
+     lines.push('Device: all')
+-    atomicWrite(join(this.apoDir, 'config.txt'), lines.join('\n') + '\n')
++    writeIfChanged(join(this.apoDir, 'config.txt'), lines.join('\n') + '\n')
+   }
+ 
+   writeConfig(strip: Strip): void {
+     rmSync(join(this.dir, 'devices', strip.id), { recursive: true, force: true }) // location used by older versions
+     mkdirSync(dirname(this.configPath(strip)), { recursive: true })
+-    atomicWrite(this.configPath(strip), stripToConfig(strip))
++    writeIfChanged(this.configPath(strip), stripToConfig(strip))
+   }
+ 
+   load(): AppState {
+diff --git a/studio/src/preload/index.ts b/studio/src/preload/index.ts
+index bbeabca..4d6770b 100644
+--- a/studio/src/preload/index.ts
++++ b/studio/src/preload/index.ts
+@@ -13,6 +13,7 @@ const api: StudioApi = {
+   devices: () => ipcRenderer.invoke('devices'),
+   status: () => ipcRenderer.invoke('status'),
+   assign: (s) => ipcRenderer.invoke('assign', s),
++  apoState: (id) => ipcRenderer.invoke('apo:state', id),
+   listen: (s) => ipcRenderer.invoke('listen', s),
+   release: (id) => ipcRenderer.invoke('release', id),
+   presets: () => ipcRenderer.invoke('presets'),
+@@ -26,6 +27,7 @@ const api: StudioApi = {
+   onLevels: (cb) => on('levels', cb),
+   onStatus: (cb) => on('status', cb),
+   onMessage: (cb) => on('message', cb),
++  onDevices: (cb) => on('devices', cb),
+   onPanelState: (cb) => on('panel:state', cb),
+   onPanelClosed: (cb) => on('panel:closed', cb)
+ }
+diff --git a/studio/src/renderer/src/App.tsx b/studio/src/renderer/src/App.tsx
+index 6883d0a..0426166 100644
+--- a/studio/src/renderer/src/App.tsx
++++ b/studio/src/renderer/src/App.tsx
+@@ -1,6 +1,6 @@
+ import type { ReactElement } from 'react'
+ import { useCallback, useEffect, useRef, useState } from 'react'
+-import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
++import type { ApoState, AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
+ import { newStrip, swapSlots } from '../../shared/effects'
+ import type { VstPlugin } from '../../shared/plugins'
+ import { setLevels } from './levelStore'
+@@ -20,6 +20,8 @@ export function App(): ReactElement {
+   const [confirmDelete, setConfirmDelete] = useState('')
+   const [saveName, setSaveName] = useState<string | null>(null) // preset name dialog
+   const [openPanels, setOpenPanels] = useState<Set<string>>(new Set()) // 'stripId:slot' of open plug-in windows
++  const [apo, setApo] = useState<ApoState | null>(null) // what Windows does with the selected strip's device
++  const [applyingApo, setApplyingApo] = useState(false)
+   const stateRef = useRef<AppState | null>(null)
+   stateRef.current = state
+   const loaded = useRef(false)
+@@ -44,6 +46,7 @@ export function App(): ReactElement {
+       s.onLevels(setLevels),
+       s.onStatus(setStatus),
+       s.onMessage(flash),
++      s.onDevices(setDevices),
+       s.onPanelState((id, slotKey, extra) =>
+         setState((cur) =>
+           cur
+@@ -76,6 +79,29 @@ export function App(): ReactElement {
+ 
+   const strips = state?.strips ?? []
+   const selected = strips.find((s) => s.id === state?.selected) ?? null
++  const selectedDeviceId = selected?.physicalId ?? ''
++
++  // Is the APO really loaded on the selected strip's device? Re-checked when the chosen device changes, when a
++  // device is plugged in / removed, and every few seconds (an automatic install in the main process finishes later
++  // than the change itself), so an apply that did not happen becomes visible instead of silently doing nothing.
++  useEffect(() => {
++    if (!selectedDeviceId) {
++      setApo(null)
++      return
++    }
++    let alive = true
++    const check = (): void => {
++      void window.studio.apoState(selectedDeviceId).then((s) => {
++        if (alive) setApo(s)
++      })
++    }
++    check()
++    const timer = window.setInterval(check, 5000)
++    return () => {
++      alive = false
++      window.clearInterval(timer)
++    }
++  }, [selectedDeviceId, devices])
+ 
+   const patchStrip = useCallback((id: string, patch: Partial<Strip> | ((s: Strip) => Partial<Strip>)) => {
+     setState((cur) =>
+@@ -125,6 +151,7 @@ export function App(): ReactElement {
+       return
+     }
+     const r = await window.studio.assign(next)
++    setApo(await window.studio.apoState(next.physicalId))
+     if (r.ok) {
+       setHint('')
+       flash(`Effects are active on "${next.physicalName}". Applications that use it hear them (restart a running app once).`)
+@@ -134,6 +161,23 @@ export function App(): ReactElement {
+     }
+   }
+ 
++  /**
++   * The manual way in: set the APO up again on the strip's device. Needed when the automatic apply did not run
++   * (a device plugged in while the app was busy, a refused administrator prompt, an APO Windows no longer loads).
++   */
++  const applyToApo = async (s: Strip): Promise<void> => {
++    if (!s.physicalId || applyingApo) return
++    setApplyingApo(true)
++    try {
++      const r = await window.studio.assign(s)
++      setApo(await window.studio.apoState(s.physicalId))
++      setHint(r.ok ? '' : `Could not apply the effects: ${r.error}`)
++      flash(r.ok ? `Effects are active on "${s.physicalName}".` : (r.error ?? 'Could not apply the effects'))
++    } finally {
++      setApplyingApo(false)
++    }
++  }
++
+   /** choosing a listen output plays the strip's processed sound on it */
+   const chooseListen = async (s: Strip, dev: PhysicalDevice | null): Promise<void> => {
+     const next: Strip = { ...s, listenId: dev?.id ?? '', listenName: dev?.name ?? '' }
+@@ -186,7 +230,11 @@ export function App(): ReactElement {
+   const virtualHint =
+     hint ||
+     (selected?.physicalId
+-      ? `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
++      ? devices.length > 0 && !devices.some((d) => d.id === selected.physicalId)
++        ? `"${selected.physicalName}" is not connected. Its effects stay installed; plug the device in again and they come back.`
++        : apo && !apo.applied
++          ? `The effects are not loaded on "${selected.physicalName}" yet. Press "Apply to APO" to install them (administrator prompt).`
++          : `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
+       : 'Choose a playback device or a microphone to apply the effects to.')
+ 
+   return (
+@@ -243,6 +291,9 @@ export function App(): ReactElement {
+           strip={selected}
+           devices={devices}
+           hint={virtualHint}
++          apo={apo}
++          applyingApo={applyingApo}
++          onApplyToApo={() => selected && void applyToApo(selected)}
+           openPanels={openPanels}
+           onChooseDevice={(d) => selected && void chooseDevice(selected, d)}
+           onSlotChange={(i, slot: Slot) => {
+diff --git a/studio/src/renderer/src/components/FlRightPanel.tsx b/studio/src/renderer/src/components/FlRightPanel.tsx
+index 449ae99..f64f98d 100644
+--- a/studio/src/renderer/src/components/FlRightPanel.tsx
++++ b/studio/src/renderer/src/components/FlRightPanel.tsx
+@@ -1,6 +1,6 @@
+ import type { ReactElement } from 'react'
+ import { useEffect, useState } from 'react'
+-import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
++import type { ApoState, PhysicalDevice, Slot, Strip } from '../../../shared/types'
+ import { stripToConfig } from '../../../shared/configWriter'
+ import type { VstPlugin } from '../../../shared/plugins'
+ import { Icon } from './Icons'
+@@ -11,6 +11,11 @@ interface Props {
+   strip: Strip | null
+   devices: PhysicalDevice[]
+   hint: string
++  /** what Windows does with the selected strip's device (null: not known yet) */
++  apo: ApoState | null
++  applyingApo: boolean
++  /** installs / repairs the APO on the strip's device by hand */
++  onApplyToApo: () => void
+   openPanels: Set<string>
+   onChooseDevice: (device: PhysicalDevice | null) => void
+   onSlotChange: (index: number, slot: Slot) => void
+@@ -38,6 +43,11 @@ export function FlRightPanel(p: Props): ReactElement {
+   const inputs = p.devices.filter((d) => d.kind === 'input')
+   const win = (a: 'minimize' | 'maximize' | 'close'): void => void window.studio.windowControl(a)
+ 
++  // The automatic apply can miss (a device added while the app ran, a refused administrator prompt, an APO that
++  // Windows no longer loads), so the row below always offers the manual way in.
++  const connected = !!strip?.physicalId && (p.devices.length === 0 || p.devices.some((d) => d.id === strip.physicalId))
++  const apoText = !connected ? 'Device not connected' : !p.apo ? 'Checking...' : p.apo.applied ? 'Applied' : p.apo.needsRepair ? 'Needs repair' : 'Not applied yet'
++
+   return (
+     <aside className="fl-right">
+       <div className="fl-titlebar">
+@@ -67,6 +77,10 @@ export function FlRightPanel(p: Props): ReactElement {
+             title="Choose the device the effects are applied to (a playback device or a microphone)"
+           >
+             <option value="">(none)</option>
++            {strip?.physicalId && p.devices.length > 0 && !p.devices.some((d) => d.id === strip.physicalId) && (
++              // the strip's device is unplugged: keep showing it instead of falling back to "(none)"
++              <option value={strip.physicalId}>{strip.physicalName || 'Device'} (not connected)</option>
++            )}
+             <optgroup label="Playback devices">
+               {outputs.map((d) => (
+                 <option key={d.id} value={d.id}>
+@@ -98,6 +112,23 @@ export function FlRightPanel(p: Props): ReactElement {
+         </div>
+       )}
+       <div className="fl-hint">{p.hint}</div>
++      {strip?.physicalId && (
++        <div className="fl-aporow">
++          <span className={`fl-apostate${p.apo?.applied ? ' ok' : p.apo && !p.apo.applied ? ' warn' : ''}`}>{apoText}</span>
++          <button
++            className={`fl-apobtn${p.apo && !p.apo.applied ? ' attention' : ''}`}
++            disabled={!connected || p.applyingApo}
++            onClick={p.onApplyToApo}
++            title={
++              connected
++                ? 'Install or repair Equalizer APO on this device so the effects really reach the sound (administrator prompt)'
++                : 'Plug the device in first'
++            }
++          >
++            {p.applyingApo ? 'Applying...' : p.apo?.applied ? 'Re-apply' : 'Apply to APO'}
++          </button>
++        </div>
++      )}
+ 
+       <div className="fl-slots">
+         {strip?.slots.map((slot, i) => (
+diff --git a/studio/src/renderer/src/styles.css b/studio/src/renderer/src/styles.css
+index 89c7ce1..d7b0b9e 100644
+--- a/studio/src/renderer/src/styles.css
++++ b/studio/src/renderer/src/styles.css
+@@ -114,6 +114,14 @@ button { font: inherit; color: inherit; }
+ .fl-select.preset::after { top: 1px; }
+ .fl-delayrow { display: flex; align-items: center; gap: 6px; padding: 2px 8px 4px; flex: none; }
+ .fl-hint { padding: 0 8px 4px; color: #a1abb2; font-size: 10px; min-height: 14px; flex: none; }
++.fl-aporow { display: flex; align-items: center; gap: 6px; padding: 0 8px 5px; flex: none; }
++.fl-apostate { flex: 1; min-width: 0; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.fl-apostate.ok { color: var(--led); }
++.fl-apostate.warn { color: #e8c547; }
++.fl-apobtn { height: 20px; padding: 0 8px; flex: none; background: #3d4449; border: 1px solid var(--edge); border-radius: 2px; color: #dfe5e9; cursor: pointer; }
++.fl-apobtn:hover:not(:disabled) { background: #4b535a; }
++.fl-apobtn.attention { border-color: #b8912a; color: #ffd966; }
++.fl-apobtn:disabled { opacity: 0.4; cursor: default; }
+ 
+ .fl-roundbtn { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; padding: 0; cursor: pointer;
+   background: radial-gradient(circle at 35% 30%, #3f464c, #22272b); border: 2px solid #727b82; color: #b4bcc2; }
+diff --git a/studio/src/shared/types.ts b/studio/src/shared/types.ts
+index bb1d520..bc6c1cc 100644
+--- a/studio/src/shared/types.ts
++++ b/studio/src/shared/types.ts
+@@ -79,6 +79,16 @@ export interface AssignResult {
+   error?: string
+ }
+ 
++/** what Windows currently does with the effects of a device (drives the "Apply to APO" row) */
++export interface ApoState {
++  /** EqualizerAPO.dll is registered and the audio service allows it - installing can fix it when false */
++  ready: boolean
++  /** the APO sits on the device and reads this app's config folder: the effects are really in the signal */
++  applied: boolean
++  /** installed, but Windows would not load it the way it is configured: re-applying repairs it */
++  needsRepair: boolean
++}
++
+ /** what the renderer sends to open a plug-in panel */
+ export interface PanelRequest {
+   stripId: string
+@@ -105,6 +115,8 @@ export interface StudioApi {
+   status(): Promise<EngineStatus>
+   /** applies the strip to its device: installs the Equalizer APO there (administrator prompt on first use) */
+   assign(strip: Strip): Promise<AssignResult>
++  /** is the APO actually loaded on that device? (the "Apply to APO" button) */
++  apoState(physicalId: string): Promise<ApoState>
+   /** starts / stops listening to the strip on its listen output */
+   listen(strip: Strip): Promise<AssignResult>
+   release(stripId: string): Promise<void>
+@@ -121,6 +133,8 @@ export interface StudioApi {
+   onLevels(cb: (levels: Record<string, number>) => void): () => void
+   onStatus(cb: (status: EngineStatus) => void): () => void
+   onMessage(cb: (text: string) => void): () => void
++  /** a device was plugged in / removed: the list from devices() changed */
++  onDevices(cb: (devices: PhysicalDevice[]) => void): () => void
+   /** the plug-in changed a parameter in its panel: new options string for the slot (ChunkData ...) */
+   onPanelState(cb: (stripId: string, slotKey: string, extra: string) => void): () => void
+   onPanelClosed(cb: (stripId: string, slotKey: string) => void): () => void
+diff --git a/studio/tests/engine.test.ts b/studio/tests/engine.test.ts
+index 724e13f..730ec3e 100644
+--- a/studio/tests/engine.test.ts
++++ b/studio/tests/engine.test.ts
+@@ -1,10 +1,10 @@
+-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
++import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
+ import { describe, expect, it } from 'vitest'
+ import { Controller } from '../src/main/controller'
+ import { MockEngine } from '../src/main/engine/MockEngine'
+-import { NativeEngine } from '../src/main/engine/NativeEngine'
++import { engineSpawn, NativeEngine } from '../src/main/engine/NativeEngine'
+ import { Store } from '../src/main/store'
+ import { newStrip } from '../src/shared/effects'
+ 
+@@ -21,6 +21,18 @@ const strip = (id: string, kind: 'output' | 'input' = 'output', physicalId = `{0
+ }
+ 
+ describe('NativeEngine (line protocol)', () => {
++  it('starts script engines through Node (Windows cannot spawn a .cjs file directly)', () => {
++    const script = join(__dirname, 'fake-engine.cjs')
++    expect(engineSpawn(script)).toEqual({
++      command: process.execPath,
++      args: [script],
++      env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' })
++    })
++    const exe = 'C:\\Program Files\\EqualizerAPO\\eapo-engine.exe'
++    expect(engineSpawn(exe)).toEqual({ command: exe, args: [] })
++    expect(engineSpawn(exe, ['--flag'])).toEqual({ command: exe, args: ['--flag'] })
++  })
++
+   it('lists devices, listens and stops', async () => {
+     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
+     try {
+@@ -170,6 +182,99 @@ describe('Controller: effects through the Windows APO', () => {
+     expect(readFileSync(join(store.apoDir, 'config.txt'), 'utf8')).not.toContain('Device: {')
+     c.dispose()
+   })
++
++  it('installs the APO on a device that is added while the app runs', async () => {
++    const engine = new MockEngine()
++    const NEW = `{0.0.0.00000000}.{dddddddd-1234-1234-1234-1234567890ab}`
++    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
++    engine.devices = async () => devices
++    const installs: string[] = []
++    engine.apoInstall = async (id: string) => {
++      installs.push(id)
++    }
++    const c = new Controller(engine, tmp())
++    const s = strip('s4')
++    c.setStrips([s])
++    const changed: string[][] = []
++    c.on('devices', (list) => changed.push(list.map((d) => d.id)))
++
++    await c.pollStatus() // first look only records the devices
++    expect(installs).toEqual([])
++
++    devices = [...devices, { id: NEW, name: 'Headphones (Plugged in)', kind: 'output' as const }]
++    const s2 = strip('s5', 'output', NEW)
++    s2.physicalName = 'Headphones (Plugged in)'
++    c.setStrips([s, s2])
++    await c.pollStatus()
++
++    expect(changed).toHaveLength(1)
++    expect(installs).toEqual([NEW]) // only the newly added device
++    c.dispose()
++  })
++
++  it('tries a device only once per run, so a refused prompt does not loop', async () => {
++    const engine = new MockEngine()
++    const NEW = `{0.0.0.00000000}.{eeeeeeee-1234-1234-1234-1234567890ab}`
++    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
++    engine.devices = async () => devices
++    let installs = 0
++    engine.apoInstall = async () => {
++      installs++
++      throw new Error('Administrator permission is needed to install the effect and was not granted.')
++    }
++    const c = new Controller(engine, tmp())
++    c.setStrips([strip('s6', 'output', NEW)])
++    await c.pollStatus()
++
++    devices = [...devices, { id: NEW, name: 'Headphones', kind: 'output' as const }]
++    await c.pollStatus()
++    await c.pollStatus()
++    expect(installs).toBe(1)
++    c.dispose()
++  })
++
++  it('reports whether Windows loads the effects, for the "Apply to APO" button', async () => {
++    const store = tmp()
++    const c = new Controller(new MockEngine(), store)
++    const s = strip('s7')
++    c.setStrips([s])
++    // nothing installed yet: the button offers to apply
++    expect(await c.apoState(s.physicalId)).toEqual({ ready: true, applied: false, needsRepair: false })
++    await c.assign(s)
++    // installed with this app's config folder: the effects really are in the signal
++    expect(await c.apoState(s.physicalId)).toEqual({ ready: true, applied: true, needsRepair: false })
++    expect(await c.apoState('')).toEqual({ ready: false, applied: false, needsRepair: false })
++    c.dispose()
++  })
++
++  it('a manual apply still installs after the automatic one was refused', async () => {
++    const engine = new MockEngine()
++    const store = tmp()
++    const NEW = `{0.0.0.00000000}.{ffffffff-1234-1234-1234-1234567890ab}`
++    const original = engine.apoInstall.bind(engine)
++    let refuse = true
++    let installs = 0
++    engine.apoInstall = async (id: string, dir: string) => {
++      if (refuse) throw new Error('Administrator permission is needed to install the effect and was not granted.')
++      installs++
++      return original(id, dir)
++    }
++    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
++    engine.devices = async () => devices
++    const c = new Controller(engine, store)
++    const s = strip('s8', 'output', NEW)
++    c.setStrips([s])
++    await c.pollStatus()
++    devices = [...devices, { id: NEW, name: 'Headphones', kind: 'output' as const }]
++    await c.pollStatus() // the automatic attempt, refused
++    expect((await c.apoState(NEW)).applied).toBe(false)
++
++    refuse = false
++    expect(await c.assign(s)).toEqual({ ok: true }) // the user presses "Apply to APO"
++    expect(installs).toBe(1)
++    expect((await c.apoState(NEW)).applied).toBe(true)
++    c.dispose()
++  })
+ })
+ 
+ describe('Controller: listen', () => {
+@@ -224,6 +329,27 @@ describe('Store', () => {
+     expect(store.loadPreset('P')?.slots[0].uid).not.toBe('keep-me') // a preset must not share uids with a strip
+   })
+ 
++  it('writes the APO config only when the text changed (the APO reloads on every write)', () => {
++    const store = tmp()
++    const s = strip('w1')
++    store.save({ strips: [s], selected: 'w1' })
++    const file = store.configPath(s)
++    const apo = join(store.apoDir, 'config.txt')
++    const before = { file: readFileSync(file, 'utf8'), apo: readFileSync(apo, 'utf8') }
++    // atomicWrite() renames a new file over the old one, so an unchanged save keeps the inode
++    const ticks = { file: statSync(file).ino, apo: statSync(apo).ino }
++
++    store.save({ strips: [s], selected: 'w1' })
++    expect(statSync(file).ino).toBe(ticks.file)
++    expect(statSync(apo).ino).toBe(ticks.apo)
++
++    s.volumeDb = 1.5 // a real change is written
++    store.save({ strips: [s], selected: 'w1' })
++    expect(statSync(file).ino).not.toBe(ticks.file)
++    expect(readFileSync(file, 'utf8')).toContain('Preamp: 1.5 dB')
++    expect(readFileSync(apo, 'utf8')).toBe(before.apo)
++  })
++
+   it('round-trips state and presets, and fills fields that older files do not have', () => {
+     const store = tmp()
+     const s = strip('a')

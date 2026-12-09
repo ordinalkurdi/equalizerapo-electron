@@ -79,6 +79,16 @@ export interface AssignResult {
   error?: string
 }
 
+/** what Windows currently does with the effects of a device (drives the "Apply to APO" row) */
+export interface ApoState {
+  /** EqualizerAPO.dll is registered and the audio service allows it - installing can fix it when false */
+  ready: boolean
+  /** the APO sits on the device and reads this app's config folder: the effects are really in the signal */
+  applied: boolean
+  /** installed, but Windows would not load it the way it is configured: re-applying repairs it */
+  needsRepair: boolean
+}
+
 /** what the renderer sends to open a plug-in panel */
 export interface PanelRequest {
   stripId: string
@@ -105,6 +115,8 @@ export interface StudioApi {
   status(): Promise<EngineStatus>
   /** applies the strip to its device: installs the Equalizer APO there (administrator prompt on first use) */
   assign(strip: Strip): Promise<AssignResult>
+  /** is the APO actually loaded on that device? (the "Apply to APO" button) */
+  apoState(physicalId: string): Promise<ApoState>
   /** starts / stops listening to the strip on its listen output */
   listen(strip: Strip): Promise<AssignResult>
   release(stripId: string): Promise<void>
@@ -121,6 +133,8 @@ export interface StudioApi {
   onLevels(cb: (levels: Record<string, number>) => void): () => void
   onStatus(cb: (status: EngineStatus) => void): () => void
   onMessage(cb: (text: string) => void): () => void
+  /** a device was plugged in / removed: the list from devices() changed */
+  onDevices(cb: (devices: PhysicalDevice[]) => void): () => void
   /** the plug-in changed a parameter in its panel: new options string for the slot (ChunkData ...) */
   onPanelState(cb: (stripId: string, slotKey: string, extra: string) => void): () => void
   onPanelClosed(cb: (stripId: string, slotKey: string) => void): () => void

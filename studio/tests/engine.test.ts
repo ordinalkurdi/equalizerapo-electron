@@ -182,6 +182,99 @@ describe('Controller: effects through the Windows APO', () => {
     expect(readFileSync(join(store.apoDir, 'config.txt'), 'utf8')).not.toContain('Device: {')
     c.dispose()
   })
+
+  it('installs the APO on a device that is added while the app runs', async () => {
+    const engine = new MockEngine()
+    const NEW = `{0.0.0.00000000}.{dddddddd-1234-1234-1234-1234567890ab}`
+    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
+    engine.devices = async () => devices
+    const installs: string[] = []
+    engine.apoInstall = async (id: string) => {
+      installs.push(id)
+    }
+    const c = new Controller(engine, tmp())
+    const s = strip('s4')
+    c.setStrips([s])
+    const changed: string[][] = []
+    c.on('devices', (list) => changed.push(list.map((d) => d.id)))
+
+    await c.pollStatus() // first look only records the devices
+    expect(installs).toEqual([])
+
+    devices = [...devices, { id: NEW, name: 'Headphones (Plugged in)', kind: 'output' as const }]
+    const s2 = strip('s5', 'output', NEW)
+    s2.physicalName = 'Headphones (Plugged in)'
+    c.setStrips([s, s2])
+    await c.pollStatus()
+
+    expect(changed).toHaveLength(1)
+    expect(installs).toEqual([NEW]) // only the newly added device
+    c.dispose()
+  })
+
+  it('tries a device only once per run, so a refused prompt does not loop', async () => {
+    const engine = new MockEngine()
+    const NEW = `{0.0.0.00000000}.{eeeeeeee-1234-1234-1234-1234567890ab}`
+    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
+    engine.devices = async () => devices
+    let installs = 0
+    engine.apoInstall = async () => {
+      installs++
+      throw new Error('Administrator permission is needed to install the effect and was not granted.')
+    }
+    const c = new Controller(engine, tmp())
+    c.setStrips([strip('s6', 'output', NEW)])
+    await c.pollStatus()
+
+    devices = [...devices, { id: NEW, name: 'Headphones', kind: 'output' as const }]
+    await c.pollStatus()
+    await c.pollStatus()
+    expect(installs).toBe(1)
+    c.dispose()
+  })
+
+  it('reports whether Windows loads the effects, for the "Apply to APO" button', async () => {
+    const store = tmp()
+    const c = new Controller(new MockEngine(), store)
+    const s = strip('s7')
+    c.setStrips([s])
+    // nothing installed yet: the button offers to apply
+    expect(await c.apoState(s.physicalId)).toEqual({ ready: true, applied: false, needsRepair: false })
+    await c.assign(s)
+    // installed with this app's config folder: the effects really are in the signal
+    expect(await c.apoState(s.physicalId)).toEqual({ ready: true, applied: true, needsRepair: false })
+    expect(await c.apoState('')).toEqual({ ready: false, applied: false, needsRepair: false })
+    c.dispose()
+  })
+
+  it('a manual apply still installs after the automatic one was refused', async () => {
+    const engine = new MockEngine()
+    const store = tmp()
+    const NEW = `{0.0.0.00000000}.{ffffffff-1234-1234-1234-1234567890ab}`
+    const original = engine.apoInstall.bind(engine)
+    let refuse = true
+    let installs = 0
+    engine.apoInstall = async (id: string, dir: string) => {
+      if (refuse) throw new Error('Administrator permission is needed to install the effect and was not granted.')
+      installs++
+      return original(id, dir)
+    }
+    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
+    engine.devices = async () => devices
+    const c = new Controller(engine, store)
+    const s = strip('s8', 'output', NEW)
+    c.setStrips([s])
+    await c.pollStatus()
+    devices = [...devices, { id: NEW, name: 'Headphones', kind: 'output' as const }]
+    await c.pollStatus() // the automatic attempt, refused
+    expect((await c.apoState(NEW)).applied).toBe(false)
+
+    refuse = false
+    expect(await c.assign(s)).toEqual({ ok: true }) // the user presses "Apply to APO"
+    expect(installs).toBe(1)
+    expect((await c.apoState(NEW)).applied).toBe(true)
+    c.dispose()
+  })
 })
 
 describe('Controller: listen', () => {

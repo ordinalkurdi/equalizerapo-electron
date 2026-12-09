@@ -114,6 +114,14 @@ button { font: inherit; color: inherit; }
 .fl-select.preset::after { top: 1px; }
 .fl-delayrow { display: flex; align-items: center; gap: 6px; padding: 2px 8px 4px; flex: none; }
 .fl-hint { padding: 0 8px 4px; color: #a1abb2; font-size: 10px; min-height: 14px; flex: none; }
+.fl-aporow { display: flex; align-items: center; gap: 6px; padding: 0 8px 5px; flex: none; }
+.fl-apostate { flex: 1; min-width: 0; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-apostate.ok { color: var(--led); }
+.fl-apostate.warn { color: #e8c547; }
+.fl-apobtn { height: 20px; padding: 0 8px; flex: none; background: #3d4449; border: 1px solid var(--edge); border-radius: 2px; color: #dfe5e9; cursor: pointer; }
+.fl-apobtn:hover:not(:disabled) { background: #4b535a; }
+.fl-apobtn.attention { border-color: #b8912a; color: #ffd966; }
+.fl-apobtn:disabled { opacity: 0.4; cursor: default; }
 
 .fl-roundbtn { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; padding: 0; cursor: pointer;
   background: radial-gradient(circle at 35% 30%, #3f464c, #22272b); border: 2px solid #727b82; color: #b4bcc2; }

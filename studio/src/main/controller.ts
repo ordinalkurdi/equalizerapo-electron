@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import type { AssignResult, EngineStatus, Strip } from '../shared/types'
+import type { ApoState, AssignResult, EngineStatus, PhysicalDevice, Strip } from '../shared/types'
 import type { Engine, PanelOptions } from './engine/Engine'
 import { Store } from './store'
 
@@ -14,6 +14,9 @@ export class Controller extends EventEmitter {
   private strips: Strip[] = []
   private crashed = false
   private lastStatus = ''
+  private deviceKey = '' // ids of the devices seen last: '' = not looked yet
+  private deviceIds = new Set<string>() // the ids themselves, to see what was just added
+  private applyTried = new Set<string>() // endpoints we already installed for in this run (no UAC loops)
 
   constructor(
     private engine: Engine,
@@ -49,6 +52,39 @@ export class Controller extends EventEmitter {
     if (key !== this.lastStatus) {
       this.lastStatus = key
       this.emit('status', s)
+    }
+    await this.watchDevices()
+  }
+
+  /**
+   * Devices come and go while the app runs. A device that Windows has just added (or re-created with a new
+   * endpoint id) has no Equalizer APO yet, so the effects of its strip would silently do nothing. Notice the
+   * change, tell the window so its list is fresh, and install the APO where a strip points at a new device.
+   */
+  private async watchDevices(): Promise<void> {
+    let list: PhysicalDevice[]
+    try {
+      list = await this.engine.devices()
+    } catch {
+      return // engine not up (yet)
+    }
+    const key = list.map((d) => d.id).sort().join('|')
+    if (key === this.deviceKey) return
+    const first = this.deviceKey === ''
+    this.deviceKey = key
+
+    const present = new Set(list.map((d) => d.id))
+    const added = [...present].filter((id) => !this.deviceIds.has(id))
+    this.deviceIds = present
+    for (const id of [...this.applyTried]) if (!present.has(id)) this.applyTried.delete(id) // allow a retry later
+    if (first) return // app start: restoreAll() applies everything already
+
+    this.emit('devices', list)
+    for (const s of this.strips) {
+      if (!s.physicalId || !added.includes(s.physicalId) || this.applyTried.has(s.physicalId)) continue
+      this.applyTried.add(s.physicalId)
+      const r = await this.assign(s)
+      this.emit('message', r.ok ? `Effects are active on the new device "${s.physicalName}".` : `"${s.name}": ${r.error}`)
     }
   }
 
@@ -107,6 +143,24 @@ export class Controller extends EventEmitter {
       return { ok: true }
     } catch (e) {
       return { ok: false, error: (e as Error).message }
+    }
+  }
+
+  /**
+   * What Windows does with this device right now. The window uses it to tell "the effects are in the signal"
+   * from "the APO is missing / broken here", and offers the manual "Apply to APO" for the second case.
+   */
+  async apoState(physicalId: string): Promise<ApoState> {
+    if (!physicalId) return { ready: false, applied: false, needsRepair: false }
+    try {
+      const st = await this.engine.apoStatus(physicalId)
+      return {
+        ready: st.registered && st.audioDgOk,
+        applied: st.installed && !st.needsRepair && same(st.configPath, this.store.apoDir),
+        needsRepair: st.needsRepair
+      }
+    } catch {
+      return { ready: false, applied: false, needsRepair: false }
     }
   }
 

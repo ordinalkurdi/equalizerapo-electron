@@ -104,6 +104,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('devices', () => controller.devices())
   ipcMain.handle('status', () => controller.status())
   ipcMain.handle('assign', (_e, strip: Strip) => controller.assign(strip))
+  ipcMain.handle('apo:state', (_e, physicalId: string) => controller.apoState(physicalId))
   ipcMain.handle('listen', (_e, strip: Strip) => controller.listen(strip))
   ipcMain.handle('release', (_e, id: string) => controller.release(id))
   ipcMain.handle('presets', () => store.presets())
@@ -145,6 +146,7 @@ app.whenReady().then(async () => {
   controller.on('levels', (l) => send('levels', l))
   controller.on('status', (s) => send('status', s))
   controller.on('message', (m) => send('message', m))
+  controller.on('devices', () => void controller.devices().then((d) => send('devices', d)))
   controller.on('panel', (id: string, slotKey: string, extra: string) => send('panel:state', id, slotKey, extra))
   controller.on('panelClosed', (id: string, slotKey: string) => send('panel:closed', id, slotKey))
 
