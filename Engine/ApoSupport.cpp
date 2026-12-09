@@ -169,6 +169,12 @@ int apoHelperMain(int argc, wchar_t** argv)
 		}
 		if (changed)
 			restartAudioService();
+
+		// verify: the registry must really show the APO on this device now (install() silently does nothing
+		// when no stage is selected), otherwise the app would report success while nothing is processed
+		DeviceAPOInfo check;
+		if (!check.load(guid) || !check.isInstalled())
+			return 5;
 		return 0;
 	}
 	catch (RegistryException&)

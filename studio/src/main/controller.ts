@@ -73,6 +73,10 @@ export class Controller extends EventEmitter {
       if (!st.registered || !st.audioDgOk || !st.installed || !same(st.configPath, this.store.apoDir)) {
         this.emit('message', 'Installing the effect on this device - please allow the administrator prompt...')
         await this.engine.apoInstall(strip.physicalId, this.store.apoDir)
+        // do not trust "ok" alone: make sure Windows really has the effect on this device now
+        const after = await this.engine.apoStatus(strip.physicalId)
+        if (!after.installed) return { ok: false, error: 'The effect was not installed on this device (Windows Enhancements may be disabled for it). Try again.' }
+        if (!same(after.configPath, this.store.apoDir)) return { ok: false, error: 'The effect is installed but reads its settings from another folder.' }
       }
       return { ok: true }
     } catch (e) {

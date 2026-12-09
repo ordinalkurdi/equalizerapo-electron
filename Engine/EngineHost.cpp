@@ -218,6 +218,7 @@ void handle(const std::vector<std::string>& p)
 		case -1: fail(id, "Administrator permission is needed to install the effect and was not granted."); break;
 		case 2: fail(id, "EqualizerAPO.dll could not be registered (is it next to eapo-engine.exe?)."); break;
 		case 4: fail(id, "The device was not found."); break;
+		case 5: fail(id, "The effect could not be installed on this device (Windows did not accept it)."); break;
 		default: fail(id, "Installing the effect failed (code " + std::to_string(code) + ")."); break;
 		}
 	}

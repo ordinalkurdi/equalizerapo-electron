@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline'
 import type { PhysicalDevice } from '../../shared/types'
 import type { ApoStatus, Engine, ListenOptions, PanelOptions } from './Engine'
 
+const APO_TIMEOUT_MS = 200000
+
 interface Pending {
   resolve: (v: any) => void
   reject: (e: Error) => void
@@ -62,13 +64,17 @@ export class NativeEngine extends EventEmitter implements Engine {
   }
 
   private request(cmd: string, ...args: string[]): Promise<any> {
+    return this.requestWithTimeout(20000, cmd, ...args)
+  }
+
+  private requestWithTimeout(timeoutMs: number, cmd: string, ...args: string[]): Promise<any> {
     return new Promise((resolve, reject) => {
       const id = this.nextId++
       const clean = args.map((a) => String(a).replace(/[\t\r\n]/g, ' '))
       const timer = setTimeout(() => {
         this.pending.delete(id)
         reject(new Error(`engine did not answer "${cmd}"`))
-      }, 20000)
+      }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       this.proc.stdin.write([String(id), cmd, ...clean].join('\t') + '\n')
     })
@@ -91,12 +97,15 @@ export class NativeEngine extends EventEmitter implements Engine {
     return { registered: !!r.registered, audioDgOk: !!r.audioDgOk, installed: !!r.installed, configPath: String(r.configPath ?? '') }
   }
 
+  // The engine answers only after the elevated helper is done: the UAC prompt (waits for the user), registering the
+  // DLL and restarting the Windows audio service. That takes far longer than the 20 s of an ordinary request, and
+  // the helper itself waits up to 180 s, so allow a bit more than that.
   async apoInstall(endpointId: string, configDir: string): Promise<void> {
-    await this.request('apoinstall', endpointId, configDir)
+    await this.requestWithTimeout(APO_TIMEOUT_MS, 'apoinstall', endpointId, configDir)
   }
 
   async apoUninstall(endpointId: string): Promise<void> {
-    await this.request('apouninstall', endpointId)
+    await this.requestWithTimeout(APO_TIMEOUT_MS, 'apouninstall', endpointId)
   }
 
   async openPanel(o: PanelOptions): Promise<void> {
