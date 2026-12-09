@@ -283,6 +283,12 @@ struct Panel
 
 	void setupFeeding()
 	{
+		// Live audio is needed only when the user explicitly enables LiveMonitor.
+		// Capturing and processing audio on every editor's UI thread wastes CPU
+		// and can make third-party plug-in windows render at a low frame rate.
+		if (!initial.liveMonitor)
+			return;
+
 		std::wstring ignored;
 		if (context.sourceId.empty() || !tap.start(context.sourceId, context.sourceIsCapture, ignored))
 			return; // no device / device busy: the panel still works, just without live audio
