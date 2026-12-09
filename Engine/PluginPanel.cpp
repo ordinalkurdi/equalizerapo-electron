@@ -21,6 +21,64 @@ namespace
 {
 	const wchar_t* kClassName = L"EapoPluginPanel";
 
+	// Windows timers are ~15.6 ms coarse by default, and on current Windows they are coalesced further when the
+	// machine is busy. Plug-in editors animate from their own Win32 timers (SetTimer), so they skip frames and the
+	// window looks like it runs at a few fps. Every audio host raises the timer resolution while an editor is open;
+	// do the same here, process wide and refcounted over all panels, so it is given back when the last one closes.
+	struct TimerResolution
+	{
+		UINT(WINAPI* begin)(UINT) = nullptr;
+		UINT(WINAPI* end)(UINT) = nullptr;
+		std::mutex mutex;
+		int users = 0;
+
+		void acquire()
+		{
+			if (!begin)
+				return;
+			std::lock_guard<std::mutex> lock(mutex);
+			if (users++ == 0)
+				begin(1);
+		}
+
+		void release()
+		{
+			if (!end)
+				return;
+			std::lock_guard<std::mutex> lock(mutex);
+			if (users > 0 && --users == 0)
+				end(1);
+		}
+	};
+
+	TimerResolution& timerResolution()
+	{
+		static TimerResolution tr;
+		static std::once_flag once;
+		std::call_once(once, [&]() {
+			// looked up dynamically: no import library needed for winmm
+			if (HMODULE winmm = LoadLibraryW(L"winmm.dll"))
+			{
+				tr.begin = reinterpret_cast<UINT(WINAPI*)(UINT)>(GetProcAddress(winmm, "timeBeginPeriod"));
+				tr.end = reinterpret_cast<UINT(WINAPI*)(UINT)>(GetProcAddress(winmm, "timeEndPeriod"));
+				if (!tr.begin || !tr.end)
+				{
+					FreeLibrary(winmm);
+					tr.begin = nullptr;
+					tr.end = nullptr;
+				}
+			}
+		});
+		return tr;
+	}
+
+	// Keeps the high timer resolution for as long as one panel exists (see timerResolution()).
+	struct TimerResolutionScope
+	{
+		TimerResolutionScope() { timerResolution().acquire(); }
+		~TimerResolutionScope() { timerResolution().release(); }
+	};
+
 	std::vector<std::wstring> tokenize(const std::wstring& s)
 	{
 		std::vector<std::wstring> tokens;
@@ -267,6 +325,12 @@ struct Panel
 	std::atomic<bool> done{false};
 	std::atomic<HWND> hwnd{NULL};
 
+	// Live audio is pushed through the plug-in on its own thread. Doing it from the window thread (WM_TIMER)
+	// meant a heavy plug-in blocked its own painting: its editor crawled exactly while it ran here for the
+	// meters. Display work only, so the thread stays below normal priority.
+	std::thread feedThread;
+	std::atomic<bool> feedRun{false};
+
 	std::unique_ptr<VSTPluginInstance> effect;
 	PluginState last;
 	ULONGLONG lastStatePoll = 0;
@@ -274,15 +338,28 @@ struct Panel
 	// live audio for the plug-in: the signal that enters this slot in the chain, published by the APO
 	// (helpers/LevelTap.cpp). CaptureTap is only a fallback when the APO tap is not available yet.
 	static constexpr int kBlock = 1024;
+	// One slice never processes more than this much audio. After a stall (device change, plug-in that is
+	// slower than real time) the rest is dropped instead of building a backlog of work to chew through.
+	static constexpr double kMaxCatchUp = 0.05;
+<<<<<<< HEAD
+	// Smallest amount of audio handed to the plug-in in one process() call. Feeding a few hundred frames every
+	// few milliseconds makes a plug-in run its per-callback work (FFT for analyzers, ...) far more often than any
+	// real host, for the same audio. Buffer up to host-like blocks instead.
+	static constexpr double kMinBlock = 256.0;
+=======
+>>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
+	bool canFeed = false; // setupFeeding() accepted the source device, so there is something to feed
 	LevelTap::LevelTapReader levelTap;
 	int tapSlot = -1;
 	bool useTap = false;
 	uint64_t tapPos = 0;
 	unsigned tapRate = 0;
 	ULONGLONG lastTapProbe = 0;
+	ULONGLONG lastTapData = 0; // last time the APO tap actually had audio for us
 	CaptureTap tap;
 	bool captureActive = false; // the capture stream that also keeps the APO running
 	bool feeding = false;
+	bool editorChild = false; // the plug-in created its editor window inside ours
 	double carry = 0.0;
 	LARGE_INTEGER lastTick = {};
 	std::vector<float> interleaved;
@@ -313,6 +390,7 @@ struct Panel
 		for (auto& b : inBuf) inPtr.push_back(b.data());
 		for (auto& b : outBuf) outPtr.push_back(b.data());
 		QueryPerformanceCounter(&lastTick);
+		canFeed = true;
 
 		// Keep a capture open on the source even when the APO tap is used. A capture client keeps the
 		// endpoint (and so the APO) running when the user is not listening; without it, turning Listen
@@ -328,6 +406,8 @@ struct Panel
 	// stream that keeps the APO processing while the user does not listen to the strip.
 	bool startCapture()
 	{
+		if (!canFeed)
+			return false;
 		if (captureActive)
 			return true;
 		if (context.sourceId.empty())
@@ -343,6 +423,7 @@ struct Panel
 		}
 		captureActive = true;
 		feeding = true;
+		lastTapData = GetTickCount64();
 		return true;
 	}
 
@@ -364,6 +445,7 @@ struct Panel
 		tapSlot = slot;
 		tapRate = snap.sampleRate;
 		tapPos = 0;
+		lastTapData = GetTickCount64();
 		useTap = true;
 		feeding = true;
 		return true;
@@ -380,20 +462,37 @@ struct Panel
 	// Pushes the slot's chained input through the plug-in (output discarded: the instance is only for its displays).
 	void feedTap(double dt)
 	{
-		carry += (std::min)(dt, 0.2) * (double)tapRate;
+		carry += (std::min)(dt, kMaxCatchUp) * (double)tapRate;
+<<<<<<< HEAD
+		if (carry < kMinBlock)
+			return; // too little audio yet: keep it for the next slice (see kMinBlock)
+		carry = (std::min)(carry, kMaxCatchUp * (double)tapRate); // never let a backlog pile up
+=======
+>>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 		size_t want = (size_t)carry;
 		carry -= (double)want;
 
 		float left[kBlock], right[kBlock];
 		const size_t srcCh = inBuf.size() > 1 ? 2 : 1;
+		ULONGLONG tick = GetTickCount64();
 		while (want > 0)
 		{
 			size_t n = (std::min)(want, (size_t)kBlock);
 			unsigned got = levelTap.readTap(tapSlot, tapPos, left, right, (unsigned)n);
-			if (got < n)
+			if (got == 0)
 			{
-				std::fill(left + got, left + n, 0.0f);
-				std::fill(right + got, right + n, 0.0f);
+				// The APO has not published the next block yet. Only invent silence when the stream really
+				// stopped (so the meters fall back then); otherwise wait for the data. Padding every slice
+				// with zeros chopped the signal an analyzer sees into real/silence pieces at slice rate.
+				if (tick - lastTapData < 250)
+					return;
+				std::fill(left, left + n, 0.0f);
+				std::fill(right, right + n, 0.0f);
+			}
+			else
+			{
+				n = got; // process only what really arrived
+				lastTapData = tick;
 			}
 			for (size_t c = 0; c < inBuf.size(); c++)
 			{
@@ -414,10 +513,20 @@ struct Panel
 		}
 	}
 
-	// Called from the window thread (timer): pushes the audio that arrived since the last call through the plug-in.
+	// Pushes the audio that arrived since the last call through the plug-in. Runs on feedThread, never on the
+	// window thread: a plug-in that is slow to process must not delay its own editor's paints.
 	// The output is discarded: this instance only exists so that the plug-in's own meters and displays move.
 	void feed()
 	{
+		if (!canFeed)
+			return;
+<<<<<<< HEAD
+		// Nothing to show while the window is minimized: skip the work (an analyzer would repaint unseen).
+		HWND wnd = hwnd.load();
+		if (wnd && !IsWindowVisible(wnd))
+			return;
+=======
+>>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 		LARGE_INTEGER now, freq;
 		QueryPerformanceCounter(&now);
 		QueryPerformanceFrequency(&freq);
@@ -460,7 +569,13 @@ struct Panel
 		}
 		if (!feeding || !captureActive)
 			return;
-		carry += (std::min)(dt, 0.2) * tap.sampleRate();
+		carry += (std::min)(dt, kMaxCatchUp) * tap.sampleRate();
+<<<<<<< HEAD
+		if (carry < kMinBlock)
+			return; // too little audio yet: keep it for the next slice (see kMinBlock)
+		carry = (std::min)(carry, kMaxCatchUp * tap.sampleRate()); // never let a backlog pile up
+=======
+>>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 		size_t want = (size_t)carry;
 		carry -= (double)want;
 
@@ -473,8 +588,19 @@ struct Panel
 		{
 			size_t n = (std::min)(want, (size_t)kBlock);
 			size_t got = tap.read(interleaved.data(), n);
-			if (got < n) // nothing playing: silence, so the plug-in's meters fall back
-				std::fill(interleaved.begin() + got * srcCh, interleaved.begin() + n * srcCh, 0.0f);
+			if (got == 0)
+			{
+				// Same as with the APO tap: no invented silence while audio is flowing, it would chop the
+				// signal into real / silence pieces. Silence only once the stream has really gone quiet.
+				if (tick - lastTapData < 250)
+					return;
+				std::fill(interleaved.begin(), interleaved.begin() + n * srcCh, 0.0f);
+			}
+			else
+			{
+				n = got; // process only what really arrived
+				lastTapData = tick;
+			}
 			for (size_t c = 0; c < inBuf.size(); c++)
 			{
 				size_t sc = (std::min)(c, (size_t)srcCh - 1);
@@ -494,12 +620,72 @@ struct Panel
 		}
 	}
 
+	void feedLoop()
+	{
+		// Display work only: stay below normal so the editor's paints and input always win.
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		while (feedRun)
+		{
+			feed();
+			pollState();
+			Sleep(5); // feed() measures the elapsed time itself, so a coarse sleep only costs a little granularity
+		}
+	}
+
+	void startFeeding()
+	{
+		if (feedRun)
+			return;
+		feedRun = true; // also when there is no source: the thread still reports the plug-in's state
+		feedThread = std::thread([this]() { feedLoop(); });
+	}
+
+	void stopFeeding()
+	{
+		feedRun = false;
+		if (feedThread.joinable())
+			feedThread.join();
+	}
+
+<<<<<<< HEAD
+	// True once the plug-in created its editor window inside ours (then our own background must stay untouched).
+	bool hasEditorChild()
+	{
+		if (editorChild)
+			return true;
+		HWND wnd = hwnd.load();
+		if (!wnd)
+			return false;
+		EnumChildWindows(wnd, &Panel::findEditorChild, reinterpret_cast<LPARAM>(&editorChild));
+		return editorChild;
+	}
+
+	static BOOL CALLBACK findEditorChild(HWND child, LPARAM lp)
+	{
+		if (IsWindowVisible(child))
+		{
+			*reinterpret_cast<bool*>(lp) = true;
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+=======
+>>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
+	// Window thread timer: the plug-in editor's idle callback. Many VST2 GUIs animate from here, so it must
+	// never wait for audio processing.
 	void poll()
+	{
+		if (effect)
+			safeIdle(effect.get());
+	}
+
+	// Feeder thread: read the plug-in's state about once per second. Kept on the same thread as process(),
+	// so a chunk read never overlaps the plug-in's processing.
+	void pollState()
 	{
 		if (!effect)
 			return;
-		safeIdle(effect.get());
-		feed();
 		ULONGLONG tickNow = GetTickCount64();
 		if (tickNow - lastStatePoll < 1000) // read the plug-in's state about once per second
 			return;
@@ -524,6 +710,12 @@ struct Panel
 		case WM_NCCREATE:
 			SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
 			break;
+		case WM_ERASEBKGND:
+			// The plug-in's editor covers the client area. Erasing it black first would flash behind every paint,
+			// which on a repainting GUI (analyzers, meters) looks exactly like a stutter.
+			if (self && self->hasEditorChild())
+				return 1;
+			break;
 		case WM_TIMER:
 			if (self)
 				self->poll();
@@ -542,6 +734,7 @@ struct Panel
 	void run(std::promise<std::wstring>* ready)
 	{
 		OleInitialize(NULL); // plug-in GUIs expect an STA (drag and drop, ...)
+		TimerResolutionScope timerResScope; // the editor's own animation timers must not be coalesced
 
 		static std::once_flag once;
 		std::call_once(once, []() {
@@ -577,7 +770,7 @@ struct Panel
 		last = initial;
 		setupFeeding(); // processing has to be prepared before the plug-in creates its window
 
-		DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+		DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 		HWND owner = (context.owner && IsWindow(context.owner)) ? context.owner : NULL; // owned windows stay in front of their owner
 		HWND wnd = CreateWindowExW(0, kClassName, effect->getName().c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 320, 120, owner, NULL, GetModuleHandleW(NULL), this);
 		if (!wnd)
@@ -600,6 +793,7 @@ struct Panel
 		bringToFront(wnd); // also makes sure the window is really visible (see there) and in front of the Studio window
 		SetTimer(wnd, 1, 15, NULL);
 		ready->set_value(L"");
+		startFeeding(); // after the editor exists and the reply is out: processing never races its creation
 
 		MSG msg;
 		while (GetMessageW(&msg, NULL, 0, 0) > 0)
@@ -609,6 +803,7 @@ struct Panel
 		}
 
 		// final state, then clean up
+		stopFeeding(); // no process() once the window is gone
 		PluginState now;
 		now.liveMonitor = initial.liveMonitor;
 		if (effect && safeRead(effect.get(), now.chunk, now.params) && (now.chunk != last.chunk || now.params != last.params) && onState)
