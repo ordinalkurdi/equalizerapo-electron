@@ -116,7 +116,17 @@ export class NativeEngine extends EventEmitter implements Engine {
   }
 
   async openPanel(o: PanelOptions): Promise<void> {
-    await this.request('panel', o.stripId, o.slotKey, o.library, o.extra, o.owner, o.sourceId, o.sourceIsCapture ? '1' : '0')
+    await this.request(
+      'panel',
+      o.stripId,
+      o.slotKey,
+      o.library,
+      o.extra,
+      o.owner,
+      o.sourceId,
+      o.sourceIsCapture ? '1' : '0',
+      o.listenId ?? '' // last, so an older engine simply ignores it
+    )
   }
 
   async closePanel(stripId: string, slotKey: string): Promise<void> {
