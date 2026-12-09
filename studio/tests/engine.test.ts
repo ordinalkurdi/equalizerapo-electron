@@ -47,7 +47,13 @@ describe('NativeEngine (line protocol)', () => {
   it('APO status, install and a refused install', async () => {
     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
     try {
-      expect(await e.apoStatus('installed')).toEqual({ registered: true, audioDgOk: true, installed: true, configPath: 'C:\\cfg' })
+      expect(await e.apoStatus('installed')).toEqual({
+        registered: true,
+        audioDgOk: true,
+        installed: true,
+        needsRepair: false, // the engine reports whether Windows needs the APO reinstalled
+        configPath: 'C:\\cfg'
+      })
       expect((await e.apoStatus('other')).installed).toBe(false)
       await e.apoInstall('dev', 'C:\\cfg')
       await e.apoUninstall('dev')

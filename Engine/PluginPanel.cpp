@@ -302,6 +302,7 @@ struct Panel
 	ULONGLONG lastTapProbe = 0;
 	CaptureTap tap;
 	bool captureActive = false; // the capture stream that also keeps the APO running
+	float preparedRate = 0.0f; // rate the plug-in is currently prepared for (see ensurePrepared)
 	bool feeding = false;
 	double carry = 0.0;
 	LARGE_INTEGER lastTick = {};
@@ -318,6 +319,21 @@ struct Panel
 		AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(wnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(wnd, GWL_EXSTYLE));
 		SetWindowPos(wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 		clampToMonitor(wnd, cursor, false); // a plug-in that grows must not leave the screen
+	}
+
+	// Prepares the plug-in only when the rate actually changed. prepareForProcessing() deactivates and
+	// re-activates the processor, and VST3 plug-ins reset their analyzers on that - re-preparing on every
+	// tap probe made the visualizer restart every second or so.
+	bool ensurePrepared(float rate)
+	{
+		if (rate <= 0.0f)
+			return false;
+		if (preparedRate == rate)
+			return true;
+		if (!safePrepare(effect.get(), rate, kBlock))
+			return false;
+		preparedRate = rate;
+		return true;
 	}
 
 	void setupFeeding()
@@ -359,7 +375,7 @@ struct Panel
 		if (!tap.start(context.sourceId, context.sourceIsCapture, ignored))
 			return false; // no device / device busy: the panel still works, just without live audio
 		interleaved.assign((size_t)kBlock * (std::max)(1u, tap.channels()), 0.0f);
-		if (!safePrepare(effect.get(), (float)tap.sampleRate(), kBlock))
+		if (!ensurePrepared((float)tap.sampleRate()))
 		{
 			tap.stop();
 			return false;
@@ -382,7 +398,7 @@ struct Panel
 			return false;
 		if (!snap.live)
 			return false; // the APO has the slot but nothing flows yet: wait for audio
-		if (!safePrepare(effect.get(), (float)snap.sampleRate, kBlock))
+		if (!ensurePrepared((float)snap.sampleRate))
 			return false;
 		tapSlot = slot;
 		tapRate = snap.sampleRate;
@@ -551,8 +567,11 @@ struct Panel
 	// never wait for audio processing.
 	void poll()
 	{
-		if (effect)
-			safeIdle(effect.get());
+		if (!effect)
+			return;
+		if (effect->isVST3())
+			effect->applyGuiUpdates(); // UI thread: processor meters -> controller (queued by the feeder thread)
+		safeIdle(effect.get());
 	}
 
 	// Feeder thread: read the plug-in's state about once per second. Kept on the same thread as process(),

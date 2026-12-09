@@ -555,6 +555,22 @@ void VSTPluginInstance::startEditing(HWND hWnd, short* width, short* height)
 	}
 }
 
+void VSTPluginInstance::applyGuiUpdates()
+{
+	if (vst3 == NULL)
+		return;
+
+	// UI thread only. Handles meters / gain reduction of the processor and refreshes the cached
+	// controller state, so the feeder thread never calls into the editor's objects.
+	__try
+	{
+		vst3->applyGuiUpdates();
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+	}
+}
+
 void VSTPluginInstance::doIdle()
 {
 	if (vst3 != NULL)

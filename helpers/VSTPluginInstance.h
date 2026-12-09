@@ -63,6 +63,7 @@ public:
 
 	void startEditing(HWND hWnd, short* width, short* height);
 	void doIdle();
+	void applyGuiUpdates();
 	void stopEditing();
 
 	void setAutomateFunc(std::function<void()> func);

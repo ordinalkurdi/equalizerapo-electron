@@ -19,6 +19,7 @@
 
 #include "stdafx.h"
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -558,6 +559,18 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 	std::vector<std::pair<ParamID, ParamValue>> pending;
 	std::atomic<int> pendingCount{0};
 
+	// Output parameter values (meters, gain reduction, ...) reported by the processor. They belong to
+	// the controller, and the controller's views are UI-thread objects (VSTGUI even sets
+	// kDirtyCallAlwaysOnMainThread): handing them over from the audio thread made the editor repaint
+	// in lockstep with the audio thread and race its own timer, which is what killed the frame rate of
+	// VST3 analyzers. run() only queues them; applyGuiUpdates() delivers them on the UI thread.
+	std::mutex outParamMutex;
+	std::vector<std::pair<ParamID, ParamValue>> outParams;
+	// Controller state, read on the UI thread only (getState() is GUI-side work for VST3 plug-ins).
+	std::mutex ctrlStateMutex;
+	std::vector<uint8_t> ctrlState;
+	uint64_t lastCtrlState = 0; // ms, throttles the state serialisation in applyGuiUpdates()
+
 	std::function<void()> automateFunc;
 	std::function<void(int, int)> resizeFunc;
 	bool inResize = false;
@@ -730,7 +743,8 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 		context.tempo = 120.0;
 		context.timeSigNumerator = 4;
 		context.timeSigDenominator = 4;
-		context.state = ProcessContext::kPlaying | ProcessContext::kTempoValid | ProcessContext::kTimeSigValid;
+		context.state = ProcessContext::kPlaying | ProcessContext::kTempoValid | ProcessContext::kTimeSigValid
+			| ProcessContext::kSystemTimeValid | ProcessContext::kContTimeValid;
 		projectSamples = 0;
 
 		if (use64)
@@ -813,19 +827,28 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 		}
 		data.processContext = &context;
 
+		// the context has to describe the block that is about to be processed, not the previous one
+		context.projectTimeSamples = projectSamples;
+		context.continousTimeSamples = projectSamples; // (SDK spelling - it is "continous" there)
+		context.systemTime = (int64)(std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+
 		processor->process(data);
 
-		context.projectTimeSamples = projectSamples;
 		projectSamples += frames;
 
-		// output parameters (meters, gain reduction, ...) are forwarded to the controller so the GUI follows
-		if (controller)
+		// Output parameters (meters, gain reduction, ...) are forwarded to the controller so the GUI
+		// follows - but only queued here: applyGuiUpdates() calls into the controller on the UI thread.
+		if (controller && outChanges.used > 0)
 		{
+			std::lock_guard<std::mutex> lock(outParamMutex);
+			if (outParams.size() > 512) // UI thread stalled: keep the newest values only
+				outParams.clear();
 			for (size_t i = 0; i < outChanges.used; i++)
 			{
 				ParamQueue* q = outChanges.queues[i].get();
 				if (!q->points.empty())
-					controller->setParamNormalized(q->id, q->points.back().second);
+					outParams.push_back(std::make_pair(q->id, q->points.back().second));
 			}
 		}
 	}
@@ -852,6 +875,38 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 			for (int c = 0; c < inChannels; c++) inP[c] = in.data() + (size_t)c * frames;
 			for (int c = 0; c < outChannels; c++) outP[c] = out.data() + (size_t)c * frames;
 			run<float>(inP.data(), outP.data(), frames);
+		}
+	}
+
+	// UI thread only: hand the processor's output parameters to the controller and refresh the cached
+	// controller state. Called from the panel's idle tick, never from the audio thread.
+	void applyGuiUpdates()
+	{
+		if (!controller)
+			return;
+
+		std::vector<std::pair<ParamID, ParamValue>> values;
+		{
+			std::lock_guard<std::mutex> lock(outParamMutex);
+			if (!outParams.empty())
+				values.swap(outParams);
+		}
+		for (auto& p : values)
+			controller->setParamNormalized(p.first, p.second);
+
+		// getState() serialises the whole controller, so not on every tick (that alone would stutter
+		// a busy editor): a few times per second is enough for saving parameters.
+		const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+		if (now - lastCtrlState < 400)
+			return;
+		lastCtrlState = now;
+
+		MemoryStream s;
+		if (controller->getState(&s) == kResultOk)
+		{
+			std::lock_guard<std::mutex> lock(ctrlStateMutex);
+			ctrlState = s.data;
 		}
 	}
 
@@ -989,7 +1044,13 @@ void VST3Host::getState(std::vector<uint8_t>& data)
 	MemoryStream comp, ctrl;
 	impl->component->getState(&comp);
 	if (impl->controller)
-		impl->controller->getState(&ctrl);
+	{
+		// not controller->getState(): this runs on the feeder thread, the controller belongs to the UI
+		// thread. applyGuiUpdates() refreshes the cache a few times per second.
+		std::lock_guard<std::mutex> lock(impl->ctrlStateMutex);
+		if (!impl->ctrlState.empty())
+			ctrl.data = impl->ctrlState;
+	}
 
 	auto put32 = [&data](uint32_t v) {
 		for (int i = 0; i < 4; i++)
@@ -1097,6 +1158,12 @@ bool VST3Host::openEditor(void* hwnd, int* width, int* height)
 	*height = h;
 
 	return true;
+}
+
+void VST3Host::applyGuiUpdates()
+{
+	if (impl->controller)
+		impl->applyGuiUpdates();
 }
 
 void VST3Host::closeEditor()

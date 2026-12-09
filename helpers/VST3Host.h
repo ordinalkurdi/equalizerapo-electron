@@ -63,6 +63,9 @@ public:
 
 	bool openEditor(void* hwnd, int* width, int* height);
 	void closeEditor();
+	// UI thread only: delivers the processor's output parameters (meters, gain reduction) to the
+	// controller and caches the controller state. Must not be called from the audio thread.
+	void applyGuiUpdates();
 
 	void setAutomateFunc(std::function<void()> func);
 	void setResizeFunc(std::function<void(int, int)> func);

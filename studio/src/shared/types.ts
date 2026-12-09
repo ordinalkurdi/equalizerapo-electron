@@ -11,6 +11,20 @@ export interface Band {
   q: number
 }
 
+/** One of the three bands of the compact channel equalizer (EqSection): no filter type, it is fixed */
+export interface EqBand {
+  freq: number // Hz
+  gain: number // dB
+  q: number
+}
+
+/** The three-band "Equalizer" block of a strip (low shelf / peak / high shelf) */
+export interface ChannelEq {
+  low: EqBand
+  mid: EqBand
+  high: EqBand
+}
+
 export type EffectType = 'preamp' | 'peq' | 'graphic' | 'delay' | 'convolution' | 'vst' | 'copy' | 'custom'
 
 /** `uid` identifies a slot independent of its position: slots can be swapped while a plug-in panel is open */
