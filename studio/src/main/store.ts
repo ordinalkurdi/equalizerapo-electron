@@ -13,6 +13,20 @@ function atomicWrite(file: string, text: string): void {
   renameSync(tmp, file)
 }
 
+/**
+ * Equalizer APO watches these files and rebuilds the device's whole filter chain on every change
+ * (which recreates the plug-in instances and restarts their analyzers). The app saves the complete
+ * state on every edit, so writing unchanged text would reload the chain for nothing.
+ */
+function writeIfChanged(file: string, text: string): void {
+  try {
+    if (readFileSync(file, 'utf8') === text) return
+  } catch {
+    // not written yet
+  }
+  atomicWrite(file, text)
+}
+
 /** Everything lives under one data directory:  studio.json, presets/<name>.json, devices/<id>/config.txt */
 export class Store {
   constructor(readonly dir: string) {
@@ -44,13 +58,13 @@ export class Store {
       lines.push(`Device: ${guid}`, `Include: ${this.configPath(s)}`)
     }
     lines.push('Device: all')
-    atomicWrite(join(this.apoDir, 'config.txt'), lines.join('\n') + '\n')
+    writeIfChanged(join(this.apoDir, 'config.txt'), lines.join('\n') + '\n')
   }
 
   writeConfig(strip: Strip): void {
     rmSync(join(this.dir, 'devices', strip.id), { recursive: true, force: true }) // location used by older versions
     mkdirSync(dirname(this.configPath(strip)), { recursive: true })
-    atomicWrite(this.configPath(strip), stripToConfig(strip))
+    writeIfChanged(this.configPath(strip), stripToConfig(strip))
   }
 
   load(): AppState {

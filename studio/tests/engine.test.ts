@@ -236,8 +236,7 @@ describe('Store', () => {
     expect(store.loadPreset('P')?.slots[0].uid).not.toBe('keep-me') // a preset must not share uids with a strip
   })
 
-  it('round-trips state and presets, and fills fields that older files do not have', () => {
-    const store = tmp()
+  it('round-trips state and presets, and fills fields that older files do not have', () => {    const store = tmp()
     const s = strip('a')
     s.slots[0] = { type: 'delay', enabled: true, uid: 'd1', value: 5, unit: 'ms' }
     store.save({ strips: [s], selected: 'a' })

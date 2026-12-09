@@ -464,6 +464,7 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 		std::lock_guard<std::mutex> lock(pendingMutex);
 		pending.push_back(std::make_pair(id, value));
 		pendingCount.store((int)pending.size());
+		ctrlDirty.store(true); // the user moved something: refresh the cached controller state soon
 		return kResultOk;
 	}
 	tresult PLUGIN_API endEdit(ParamID) override
@@ -565,11 +566,17 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 	// in lockstep with the audio thread and race its own timer, which is what killed the frame rate of
 	// VST3 analyzers. run() only queues them; applyGuiUpdates() delivers them on the UI thread.
 	std::mutex outParamMutex;
-	std::vector<std::pair<ParamID, ParamValue>> outParams;
+	// Newest value per parameter, not one entry per processed block: a plug-in that reports meters
+	// or an analyser through output parameters produces up to 200 values per second (one per block),
+	// and every one of them used to be handed to the controller - i.e. the editor was asked to update
+	// its views hundreds of times per second, which is exactly what makes animated GUIs stutter.
+	std::map<ParamID, ParamValue> outParams;
+	std::map<ParamID, ParamValue> outParamsDelivered; // UI thread only: skip values the editor already has
 	// Controller state, read on the UI thread only (getState() is GUI-side work for VST3 plug-ins).
 	std::mutex ctrlStateMutex;
 	std::vector<uint8_t> ctrlState;
-	uint64_t lastCtrlState = 0; // ms, throttles the state serialisation in applyGuiUpdates()
+	std::atomic<bool> ctrlDirty{true}; // something changed since the cache was serialised
+	uint64_t lastCtrlState = 0; // ms, safety net so a missed dirty flag still refreshes the cache
 
 	std::function<void()> automateFunc;
 	std::function<void(int, int)> resizeFunc;
@@ -842,13 +849,11 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 		if (controller && outChanges.used > 0)
 		{
 			std::lock_guard<std::mutex> lock(outParamMutex);
-			if (outParams.size() > 512) // UI thread stalled: keep the newest values only
-				outParams.clear();
 			for (size_t i = 0; i < outChanges.used; i++)
 			{
 				ParamQueue* q = outChanges.queues[i].get();
 				if (!q->points.empty())
-					outParams.push_back(std::make_pair(q->id, q->points.back().second));
+					outParams[q->id] = q->points.back().second; // newest value wins, no queue grows
 			}
 		}
 	}
@@ -880,34 +885,53 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 
 	// UI thread only: hand the processor's output parameters to the controller and refresh the cached
 	// controller state. Called from the panel's idle tick, never from the audio thread.
+	// Every value the editor does not have yet costs a controller call (and often a repaint of the whole
+	// editor), so values are coalesced per parameter and unchanged ones are skipped.
 	void applyGuiUpdates()
 	{
 		if (!controller)
 			return;
 
-		std::vector<std::pair<ParamID, ParamValue>> values;
+		std::map<ParamID, ParamValue> values;
 		{
 			std::lock_guard<std::mutex> lock(outParamMutex);
 			if (!outParams.empty())
 				values.swap(outParams);
 		}
+		bool changed = false;
 		for (auto& p : values)
+		{
+			auto it = outParamsDelivered.find(p.first);
+			if (it != outParamsDelivered.end() && it->second == p.second)
+				continue; // the editor already shows this value
+			outParamsDelivered[p.first] = p.second;
 			controller->setParamNormalized(p.first, p.second);
+			changed = true;
+		}
 
 		// getState() serialises the whole controller, so not on every tick (that alone would stutter
-		// a busy editor): a few times per second is enough for saving parameters.
+		// a busy editor). Serialise when something changed, and as a safety net every two seconds:
+		// the panel reads the final state when it closes anyway.
 		const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
 			std::chrono::steady_clock::now().time_since_epoch()).count();
-		if (now - lastCtrlState < 400)
+		const bool dirty = ctrlDirty.exchange(false) || changed;
+		if (!dirty && now - lastCtrlState < 2000)
 			return;
 		lastCtrlState = now;
 
+		const uint64_t t0 = now;
 		MemoryStream s;
+		size_t bytes = 0;
 		if (controller->getState(&s) == kResultOk)
 		{
 			std::lock_guard<std::mutex> lock(ctrlStateMutex);
 			ctrlState = s.data;
+			bytes = ctrlState.size();
 		}
+		const uint64_t t1 = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+		if (t1 - t0 > 8) // a slow state serialisation is a visible stall of the editor: tell the log
+			LogF(L"VST3 controller state took %llu ms (%llu bytes)", (unsigned long long)(t1 - t0), (unsigned long long)bytes);
 	}
 
 	void shutdown()

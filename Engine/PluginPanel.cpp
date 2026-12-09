@@ -13,6 +13,7 @@
 #include "helpers/VSTPluginInstance.h"
 #include "CaptureTap.h"
 #include "helpers/LevelTap.h"
+#include "helpers/LogHelper.h"
 #include "PluginPanel.h"
 
 namespace eapo
@@ -317,6 +318,9 @@ struct Panel
 			return;
 		RECT r = {0, 0, w, h};
 		AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(wnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(wnd, GWL_EXSTYLE));
+		RECT cur;
+		if (GetWindowRect(wnd, &cur) && cur.right - cur.left == r.right - r.left && cur.bottom - cur.top == r.bottom - r.top)
+			return; // same size: a redundant SetWindowPos would repaint the whole editor
 		SetWindowPos(wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 		clampToMonitor(wnd, cursor, false); // a plug-in that grows must not leave the screen
 	}
@@ -536,13 +540,112 @@ struct Panel
 		}
 	}
 
+	// ---- diagnostics ---------------------------------------------------------------------------
+	// "The editor stutters although the CPU is idle" has only three possible answers: the host
+	// blocks the window thread (idle callback / dispatch), the plug-in's own paint is slow, or the
+	// frames are never requested. EAPO_PANEL_TRACE=1 logs a line every 2 s that separates them.
+	bool traceOn = false;
+	double traceFreq = 0.0;
+	LARGE_INTEGER traceFrom = {};
+	unsigned long long tracePolls = 0, tracePaints = 0, traceMsgs = 0, traceFeeds = 0;
+	double tracePollMs = 0, tracePollMax = 0, tracePaintMs = 0, tracePaintMax = 0, traceDispatchMs = 0, traceFeedMax = 0;
+
+	double ms(long long ticks) const { return traceFreq > 0 ? (double)ticks * 1000.0 / traceFreq : 0.0; }
+
+	void traceStart()
+	{
+		wchar_t env[8] = {};
+		traceOn = GetEnvironmentVariableW(L"EAPO_PANEL_TRACE", env, 8) > 0 && env[0] != L'0';
+		if (!traceOn)
+			return;
+		LARGE_INTEGER f;
+		QueryPerformanceFrequency(&f);
+		traceFreq = (double)f.QuadPart;
+		QueryPerformanceCounter(&traceFrom);
+	}
+
+	void tracePoll(long long ticks)
+	{
+		if (!traceOn)
+			return;
+		double v = ms(ticks);
+		tracePolls++;
+		tracePollMs += v;
+		tracePollMax = (std::max)(tracePollMax, v);
+	}
+
+	void traceDispatch(long long ticks, bool paint)
+	{
+		if (!traceOn)
+			return;
+		double v = ms(ticks);
+		traceMsgs++;
+		traceDispatchMs += v;
+		if (paint)
+		{
+			tracePaints++;
+			tracePaintMs += v;
+			tracePaintMax = (std::max)(tracePaintMax, v);
+		}
+	}
+
+	void traceFeed(long long ticks)
+	{
+		if (!traceOn)
+			return;
+		traceFeeds++;
+		traceFeedMax = (std::max)(traceFeedMax, ms(ticks));
+	}
+
+	void traceFlush()
+	{
+		if (!traceOn)
+			return;
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		double secs = (double)(now.QuadPart - traceFrom.QuadPart) / traceFreq;
+		if (secs < 2.0)
+			return;
+		traceFrom = now;
+		LogF(L"panel trace: idle %.0f/s (avg %.2f max %.2f ms), messages %.0f/s, paints %.0f/s (avg %.2f max %.2f ms, dispatch avg %.2f ms), feed %.0f/s (max %.2f ms)",
+			tracePolls / secs, tracePolls ? tracePollMs / tracePolls : 0.0, tracePollMax,
+			traceMsgs / secs, tracePaints / secs,
+			tracePaints ? tracePaintMs / tracePaints : 0.0, tracePaintMax,
+			traceMsgs ? traceDispatchMs / traceMsgs : 0.0,
+			traceFeeds / secs, traceFeedMax);
+		tracePolls = tracePaints = traceMsgs = traceFeeds = 0;
+		tracePollMs = tracePollMax = tracePaintMs = tracePaintMax = traceDispatchMs = traceFeedMax = 0;
+	}
+
+	void pollTimed()
+	{
+		LARGE_INTEGER t0, t1;
+		QueryPerformanceCounter(&t0);
+		poll();
+		QueryPerformanceCounter(&t1);
+		tracePoll(t1.QuadPart - t0.QuadPart);
+	}
+
+	void dispatchTimed(const MSG& msg)
+	{
+		LARGE_INTEGER t0, t1;
+		QueryPerformanceCounter(&t0);
+		safeDispatch(&msg);
+		QueryPerformanceCounter(&t1);
+		traceDispatch(t1.QuadPart - t0.QuadPart, msg.message == WM_PAINT);
+	}
+
 	void feedLoop()
 	{
 		// Display work only: stay below normal so the editor's paints and input always win.
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 		while (feedRun)
 		{
+			LARGE_INTEGER t0, t1;
+			QueryPerformanceCounter(&t0);
 			feed();
+			QueryPerformanceCounter(&t1);
+			traceFeed(t1.QuadPart - t0.QuadPart);
 			pollState();
 			Sleep(5); // feed() measures the elapsed time itself, so a coarse sleep only costs a little granularity
 		}
@@ -636,6 +739,7 @@ struct Panel
 	void run(std::promise<std::wstring>* ready)
 	{
 		OleInitialize(NULL); // plug-in GUIs expect an STA (drag and drop, ...)
+		traceStart(); // EAPO_PANEL_TRACE=1: log where the editor's frame time goes (see traceFlush)
 
 		static std::once_flag once;
 		std::call_once(once, []() {
@@ -723,13 +827,16 @@ struct Panel
 		}
 
 		MSG msg;
+		LARGE_INTEGER freq, lastPoll;
+		QueryPerformanceFrequency(&freq);
+		QueryPerformanceCounter(&lastPoll);
 		if (!idleTimer)
 		{
 			// no timer available (should not happen): plain message loop, i.e. keep old behaviour
 			while (GetMessageW(&msg, NULL, 0, 0) > 0)
 			{
 				TranslateMessage(&msg);
-				safeDispatch(&msg);
+				dispatchTimed(msg);
 			}
 		}
 		else
@@ -739,10 +846,10 @@ struct Panel
 				DWORD wait = MsgWaitForMultipleObjectsEx(1, &idleTimer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
 				if (wait == WAIT_FAILED)
 					break;
-				// Always drain the queue, also when the timer fired: a slow editor must not let its
-				// own input and paints pile up behind the idle callbacks.
-				if (wait == WAIT_OBJECT_0)
-					poll(); // effEditIdle: redraw / animate the editor
+
+				// Queue first, host housekeeping second: paints and input are what the user sees, so the
+				// idle callback must never run in front of them. (It used to, so every editor frame that
+				// arrived while the timer was signalled waited for the controller work in poll().)
 				bool quit = false;
 				while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
 				{
@@ -752,10 +859,22 @@ struct Panel
 						break;
 					}
 					TranslateMessage(&msg);
-					safeDispatch(&msg);
+					dispatchTimed(msg);
 				}
 				if (quit)
 					break;
+
+				// Call the idle callback at the idle rate no matter why the wait returned. A constantly
+				// repainting editor keeps the queue busy, so keying this on "the wait returned the timer"
+				// skipped idle ticks exactly for the animated plug-ins that need them most.
+				LARGE_INTEGER now;
+				QueryPerformanceCounter(&now);
+				if ((double)(now.QuadPart - lastPoll.QuadPart) * 1000.0 / (double)freq.QuadPart >= kIdleMs)
+				{
+					lastPoll = now;
+					pollTimed();
+				}
+				traceFlush();
 			}
 			CancelWaitableTimer(idleTimer);
 			CloseHandle(idleTimer);
