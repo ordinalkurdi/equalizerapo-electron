@@ -6,6 +6,16 @@ import type { ApoStatus, Engine, ListenOptions, PanelOptions } from './Engine'
 
 const APO_TIMEOUT_MS = 200000
 
+/**
+ * Windows cannot execute a .js/.cjs/.mjs file directly (spawn fails with EFTYPE), so script engines
+ * are handed to the Node/Electron binary instead. Real engines (eapo-engine.exe) are spawned as-is.
+ */
+export function engineSpawn(exePath: string, args: string[] = []): { command: string; args: string[]; env?: NodeJS.ProcessEnv } {
+  if (!/\.[cm]?js$/i.test(exePath)) return { command: exePath, args }
+  // ELECTRON_RUN_AS_NODE makes process.execPath behave like node when the app runs in Electron.
+  return { command: process.execPath, args: [exePath, ...args], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+}
+
 interface Pending {
   resolve: (v: any) => void
   reject: (e: Error) => void
@@ -24,9 +34,10 @@ export class NativeEngine extends EventEmitter implements Engine {
   private pending = new Map<number, Pending>()
   private closed = false
 
-  constructor(exePath: string) {
+  constructor(exePath: string, args: string[] = []) {
     super()
-    this.proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const cmd = engineSpawn(exePath, args)
+    this.proc = spawn(cmd.command, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cmd.env })
     const rl = createInterface({ input: this.proc.stdout })
     rl.on('line', (line) => this.onLine(line))
     this.proc.stderr.on('data', (d) => console.error('[engine]', String(d).trimEnd()))

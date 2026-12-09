@@ -231,10 +231,12 @@ jobs:
         working-directory: studio
         shell: pwsh
         run: |
-          npm ci
-          npm test
-          npm run typecheck
-          npm run dist
+          # each command is checked: in pwsh a failing native command does not stop the step by itself,
+          # and a later successful command (npm run dist) used to hide failing tests
+          npm ci; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run dist; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,81 @@
+--- a/studio/src/main/engine/NativeEngine.ts
++++ b/studio/src/main/engine/NativeEngine.ts
+@@ -6,6 +6,16 @@
+ 
+ const APO_TIMEOUT_MS = 200000
+ 
++/**
++ * Windows cannot execute a .js/.cjs/.mjs file directly (spawn fails with EFTYPE), so script engines
++ * are handed to the Node/Electron binary instead. Real engines (eapo-engine.exe) are spawned as-is.
++ */
++export function engineSpawn(exePath: string, args: string[] = []): { command: string; args: string[]; env?: NodeJS.ProcessEnv } {
++  if (!/\.[cm]?js$/i.test(exePath)) return { command: exePath, args }
++  // ELECTRON_RUN_AS_NODE makes process.execPath behave like node when the app runs in Electron.
++  return { command: process.execPath, args: [exePath, ...args], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
++}
++
+ interface Pending {
+   resolve: (v: any) => void
+   reject: (e: Error) => void
+@@ -24,9 +34,10 @@
+   private pending = new Map<number, Pending>()
+   private closed = false
+ 
+-  constructor(exePath: string) {
++  constructor(exePath: string, args: string[] = []) {
+     super()
+-    this.proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
++    const cmd = engineSpawn(exePath, args)
++    this.proc = spawn(cmd.command, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cmd.env })
+     const rl = createInterface({ input: this.proc.stdout })
+     rl.on('line', (line) => this.onLine(line))
+     this.proc.stderr.on('data', (d) => console.error('[engine]', String(d).trimEnd()))
+--- a/studio/tests/engine.test.ts
++++ b/studio/tests/engine.test.ts
+@@ -4,7 +4,7 @@
+ import { describe, expect, it } from 'vitest'
+ import { Controller } from '../src/main/controller'
+ import { MockEngine } from '../src/main/engine/MockEngine'
+-import { NativeEngine } from '../src/main/engine/NativeEngine'
++import { engineSpawn, NativeEngine } from '../src/main/engine/NativeEngine'
+ import { Store } from '../src/main/store'
+ import { newStrip } from '../src/shared/effects'
+ 
+@@ -21,6 +21,18 @@
+ }
+ 
+ describe('NativeEngine (line protocol)', () => {
++  it('starts script engines through Node (Windows cannot spawn a .cjs file directly)', () => {
++    const script = join(__dirname, 'fake-engine.cjs')
++    expect(engineSpawn(script)).toEqual({
++      command: process.execPath,
++      args: [script],
++      env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' })
++    })
++    const exe = 'C:\\Program Files\\EqualizerAPO\\eapo-engine.exe'
++    expect(engineSpawn(exe)).toEqual({ command: exe, args: [] })
++    expect(engineSpawn(exe, ['--flag'])).toEqual({ command: exe, args: ['--flag'] })
++  })
++
+   it('lists devices, listens and stops', async () => {
+     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
+     try {
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -231,10 +231,12 @@
+         working-directory: studio
+         shell: pwsh
+         run: |
+-          npm ci
+-          npm test
+-          npm run typecheck
+-          npm run dist
++          # each command is checked: in pwsh a failing native command does not stop the step by itself,
++          # and a later successful command (npm run dist) used to hide failing tests
++          npm ci; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          npm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          npm run typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          npm run dist; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ 
+       - uses: actions/upload-artifact@v4
+         with:

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Controller } from '../src/main/controller'
 import { MockEngine } from '../src/main/engine/MockEngine'
-import { NativeEngine } from '../src/main/engine/NativeEngine'
+import { engineSpawn, NativeEngine } from '../src/main/engine/NativeEngine'
 import { Store } from '../src/main/store'
 import { newStrip } from '../src/shared/effects'
 
@@ -21,6 +21,18 @@ const strip = (id: string, kind: 'output' | 'input' = 'output', physicalId = `{0
 }
 
 describe('NativeEngine (line protocol)', () => {
+  it('starts script engines through Node (Windows cannot spawn a .cjs file directly)', () => {
+    const script = join(__dirname, 'fake-engine.cjs')
+    expect(engineSpawn(script)).toEqual({
+      command: process.execPath,
+      args: [script],
+      env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' })
+    })
+    const exe = 'C:\\Program Files\\EqualizerAPO\\eapo-engine.exe'
+    expect(engineSpawn(exe)).toEqual({ command: exe, args: [] })
+    expect(engineSpawn(exe, ['--flag'])).toEqual({ command: exe, args: ['--flag'] })
+  })
+
   it('lists devices, listens and stops', async () => {
     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
     try {
