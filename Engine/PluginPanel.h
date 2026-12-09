@@ -18,6 +18,7 @@ struct PanelContext
 	HWND owner = NULL; // the Studio main window (may be NULL)
 	std::wstring sourceId; // device whose signal is fed into the plug-in ("" = none)
 	bool sourceIsCapture = false; // microphone (true) or loopback of a playback device (false)
+	std::wstring listenId; // the strip's Listen output: only for the user's ears, never fed into the panel
 };
 
 class PluginPanels
