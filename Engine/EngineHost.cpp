@@ -203,8 +203,17 @@ void handle(const std::vector<std::string>& p)
 	else if (cmd == "apostatus" && p.size() >= 3)
 	{
 		eapo::ApoStatus st = eapo::apoStatus(fromUtf8(p[2]));
-		reply(id, true, std::string("\"registered\":") + (st.registered ? "true" : "false") + ",\"audioDgOk\":" + (st.audioDgOk ? "true" : "false") +
-			",\"installed\":" + (st.installed ? "true" : "false") + ",\"configPath\":" + jsonString(toUtf8(st.configPath)));
+		reply(id, true,
+			std::string("\"registered\":") +
+			(st.registered ? "true" : "false") +
+			",\"audioDgOk\":" +
+			(st.audioDgOk ? "true" : "false") +
+			",\"installed\":" +
+			(st.installed ? "true" : "false") +
+			",\"needsRepair\":" +
+			(st.needsRepair ? "true" : "false") +
+			",\"configPath\":" +
+			jsonString(toUtf8(st.configPath)));
 	}
 	else if ((cmd == "apoinstall" && p.size() >= 4) || (cmd == "apouninstall" && p.size() >= 3))
 	{

@@ -70,13 +70,39 @@ export class Controller extends EventEmitter {
     this.store.writeApoConfig(this.withStrip(strip))
     try {
       const st = await this.engine.apoStatus(strip.physicalId)
-      if (!st.registered || !st.audioDgOk || !st.installed || !same(st.configPath, this.store.apoDir)) {
-        this.emit('message', 'Installing the effect on this device - please allow the administrator prompt...')
-        await this.engine.apoInstall(strip.physicalId, this.store.apoDir)
-        // do not trust "ok" alone: make sure Windows really has the effect on this device now
-        const after = await this.engine.apoStatus(strip.physicalId)
-        if (!after.installed) return { ok: false, error: 'The effect was not installed on this device (Windows Enhancements may be disabled for it). Try again.' }
-        if (!same(after.configPath, this.store.apoDir)) return { ok: false, error: 'The effect is installed but reads its settings from another folder.' }
+
+      const needsInstall =
+        !st.registered ||
+        !st.audioDgOk ||
+        !st.installed ||
+        st.needsRepair ||
+        !same(st.configPath, this.store.apoDir)
+
+      if (needsInstall) {
+        this.emit(
+          'message',
+          `Installing or repairing Equalizer APO on "${strip.physicalName}"... Please allow the administrator prompt.`
+        )
+
+        await this.engine.apoInstall(
+          strip.physicalId,
+          this.store.apoDir
+        )
+
+        // Verify that Windows actually accepted the installation.
+        const verified = await this.engine.apoStatus(strip.physicalId)
+
+        if (
+          !verified.registered ||
+          !verified.audioDgOk ||
+          !verified.installed ||
+          verified.needsRepair ||
+          !same(verified.configPath, this.store.apoDir)
+        ) {
+          throw new Error(
+            `Equalizer APO installation could not be verified for "${strip.physicalName}".`
+          )
+        }
       }
       return { ok: true }
     } catch (e) {

@@ -66,6 +66,7 @@ std::wstring guidFromEndpointId(const std::wstring& endpointId)
 ApoStatus apoStatus(const std::wstring& endpointId)
 {
 	ApoStatus st;
+	
 	try
 	{
 		st.registered = DeviceAPOInfo::checkAPORegistration(false);

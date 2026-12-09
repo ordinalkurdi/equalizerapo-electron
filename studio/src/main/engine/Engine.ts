@@ -5,6 +5,7 @@ export interface ApoStatus {
   registered: boolean
   audioDgOk: boolean
   installed: boolean
+  needsRepair: boolean
   configPath: string
 }
 

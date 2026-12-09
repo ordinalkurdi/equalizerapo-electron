@@ -14,6 +14,7 @@ struct ApoStatus
 	bool registered = false; // EqualizerAPO.dll is registered as COM / APO
 	bool audioDgOk = false; // protected audiodg is disabled (otherwise Windows refuses unsigned APOs)
 	bool installed = false; // installed on this device
+	bool needsRepair = false;
 	std::wstring configPath; // folder the APO reads config.txt from (HKLM\SOFTWARE\EqualizerAPO\ConfigPath)
 };
 

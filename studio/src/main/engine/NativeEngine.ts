@@ -94,7 +94,14 @@ export class NativeEngine extends EventEmitter implements Engine {
 
   async apoStatus(endpointId: string): Promise<ApoStatus> {
     const r = await this.request('apostatus', endpointId)
-    return { registered: !!r.registered, audioDgOk: !!r.audioDgOk, installed: !!r.installed, configPath: String(r.configPath ?? '') }
+
+    return {
+      registered: !!r.registered,
+      audioDgOk: !!r.audioDgOk,
+      installed: !!r.installed,
+      needsRepair: !!r.needsRepair,
+      configPath: String(r.configPath ?? '')
+    }
   }
 
   // The engine answers only after the elevated helper is done: the UAC prompt (waits for the user), registering the

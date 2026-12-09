@@ -36,7 +36,13 @@ export class MockEngine extends EventEmitter implements Engine {
   }
 
   async apoStatus(endpointId: string): Promise<ApoStatus> {
-    return { registered: true, audioDgOk: true, installed: this.apoDevices.has(endpointId), configPath: this.apoDevices.get(endpointId) ?? '' }
+    return {
+      registered: true,
+      audioDgOk: true,
+      installed: this.apoDevices.has(endpointId),
+      needsRepair: false,
+      configPath: this.apoDevices.get(endpointId) ?? ''
+    }
   }
 
   async apoInstall(endpointId: string, configDir: string): Promise<void> {
