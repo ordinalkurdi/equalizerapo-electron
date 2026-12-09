@@ -12,6 +12,7 @@
 #include "helpers/VSTPluginLibrary.h"
 #include "helpers/VSTPluginInstance.h"
 #include "CaptureTap.h"
+#include "helpers/LevelTap.h"
 #include "PluginPanel.h"
 
 namespace eapo
@@ -227,6 +228,16 @@ namespace
 		}
 	}
 
+	std::wstring utf8ToWide(const std::string& s)
+	{
+		if (s.empty())
+			return L"";
+		int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), NULL, 0);
+		std::wstring w(n, L'\0');
+		MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+		return w;
+	}
+
 	const wchar_t* libraryError(int result)
 	{
 		switch (result)
@@ -260,8 +271,15 @@ struct Panel
 	PluginState last;
 	ULONGLONG lastStatePoll = 0;
 
-	// live audio for the plug-in
+	// live audio for the plug-in: the signal that enters this slot in the chain, published by the APO
+	// (helpers/LevelTap.cpp). CaptureTap is only a fallback when the APO tap is not available yet.
 	static constexpr int kBlock = 1024;
+	LevelTap::LevelTapReader levelTap;
+	int tapSlot = -1;
+	bool useTap = false;
+	uint64_t tapPos = 0;
+	unsigned tapRate = 0;
+	ULONGLONG lastTapProbe = 0;
 	CaptureTap tap;
 	bool feeding = false;
 	double carry = 0.0;
@@ -293,35 +311,122 @@ struct Panel
 		if (!context.listenId.empty() && lstrcmpiW(context.sourceId.c_str(), context.listenId.c_str()) == 0)
 			return;
 
-		std::wstring ignored;
-		if (context.sourceId.empty() || !tap.start(context.sourceId, context.sourceIsCapture, ignored))
-			return; // no device / device busy: the panel still works, just without live audio
 		int in = (std::max)(1, effect->numInputs()), out = (std::max)(1, effect->numOutputs());
 		inBuf.assign(in, std::vector<float>(kBlock, 0.0f));
 		outBuf.assign(out, std::vector<float>(kBlock, 0.0f));
 		for (auto& b : inBuf) inPtr.push_back(b.data());
 		for (auto& b : outBuf) outPtr.push_back(b.data());
+		QueryPerformanceCounter(&lastTick);
+
+		// 1st choice: the tap the APO writes for this exact slot, i.e. what the previous slots produced.
+		// The APO may not have processed a block yet, so keep probing while it is missing (see feed()).
+		if (acquireTap())
+			return;
+
+		// 2nd choice: the device itself, only so that the window is not dead before the APO runs.
+		std::wstring ignored;
+		if (context.sourceId.empty() || !tap.start(context.sourceId, context.sourceIsCapture, ignored))
+			return; // no device / device busy: the panel still works, just without live audio
 		interleaved.assign((size_t)kBlock * (std::max)(1u, tap.channels()), 0.0f);
 		if (!safePrepare(effect.get(), (float)tap.sampleRate(), kBlock))
 		{
 			tap.stop();
 			return;
 		}
-		QueryPerformanceCounter(&lastTick);
 		feeding = true;
+	}
+
+	// Tries to attach to the APO's slot tap. Returns true when the tap is ready to be read.
+	bool acquireTap()
+	{
+		if (!levelTap.isOpen() && !levelTap.open())
+			return false;
+		int slot = levelTap.findSlot(libraryPath, utf8ToWide(slotKey));
+		if (slot < 0)
+			return false;
+		LevelTap::Snapshot snap;
+		if (!levelTap.read(slot, snap) || snap.sampleRate == 0)
+			return false;
+		if (!snap.live)
+			return false; // the APO has the slot but nothing flows yet: wait for audio
+		if (!safePrepare(effect.get(), (float)snap.sampleRate, kBlock))
+			return false;
+		tapSlot = slot;
+		tapRate = snap.sampleRate;
+		tapPos = 0;
+		useTap = true;
+		feeding = true;
+		return true;
+	}
+
+	// Pushes the slot's chained input through the plug-in (output discarded: the instance is only for its displays).
+	void feedTap(double dt)
+	{
+		carry += (std::min)(dt, 0.2) * (double)tapRate;
+		size_t want = (size_t)carry;
+		carry -= (double)want;
+
+		float left[kBlock], right[kBlock];
+		const size_t srcCh = inBuf.size() > 1 ? 2 : 1;
+		while (want > 0)
+		{
+			size_t n = (std::min)(want, (size_t)kBlock);
+			unsigned got = levelTap.readTap(tapSlot, tapPos, left, right, (unsigned)n);
+			if (got < n)
+			{
+				std::fill(left + got, left + n, 0.0f);
+				std::fill(right + got, right + n, 0.0f);
+			}
+			for (size_t c = 0; c < inBuf.size(); c++)
+			{
+				const float* src = (srcCh == 2 && c > 0) ? right : left;
+				std::copy(src, src + n, inBuf[c].begin());
+			}
+			const bool replacing = effect->canReplacing();
+			if (!replacing)
+				for (auto& b : outBuf)
+					std::fill(b.begin(), b.begin() + n, 0.0f);
+			if (!safeProcess(effect.get(), inPtr.data(), outPtr.data(), (int)n, replacing))
+			{
+				feeding = false;
+				useTap = false;
+				return;
+			}
+			want -= n;
+		}
 	}
 
 	// Called from the window thread (timer): pushes the audio that arrived since the last call through the plug-in.
 	// The output is discarded: this instance only exists so that the plug-in's own meters and displays move.
 	void feed()
 	{
-		if (!feeding)
-			return;
 		LARGE_INTEGER now, freq;
 		QueryPerformanceCounter(&now);
 		QueryPerformanceFrequency(&freq);
 		double dt = (double)(now.QuadPart - lastTick.QuadPart) / (double)freq.QuadPart;
+
+		if (useTap)
+		{
+			lastTick = now;
+			feedTap(dt);
+			return;
+		}
+		if (!feeding)
+			return;
 		lastTick = now;
+
+		// the slot tap was not there yet: try again now and then, and switch over as soon as the APO writes it
+		ULONGLONG tick = GetTickCount64();
+		if (tick - lastTapProbe > 1000)
+		{
+			lastTapProbe = tick;
+			if (acquireTap())
+			{
+				tap.stop();
+				carry = 0.0;
+				return;
+			}
+		}
 		carry += (std::min)(dt, 0.2) * tap.sampleRate();
 		size_t want = (size_t)carry;
 		carry -= (double)want;

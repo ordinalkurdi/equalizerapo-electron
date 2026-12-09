@@ -27,7 +27,7 @@
 class VSTPluginFilter : public IFilter
 {
 public:
-	VSTPluginFilter(std::shared_ptr<VSTPluginLibrary> library, std::wstring chunkData, std::unordered_map<std::wstring, float> paramMap, bool liveMonitor = false);
+	VSTPluginFilter(std::shared_ptr<VSTPluginLibrary> library, std::wstring chunkData, std::unordered_map<std::wstring, float> paramMap, bool liveMonitor = false, std::wstring monitorId = L"");
 	~VSTPluginFilter();
 
 	bool getInPlace() override {return false;}
@@ -48,6 +48,7 @@ private:
 	std::wstring libPath;
 	std::wstring chunkData;
 	std::unordered_map<std::wstring, float> paramMap;
+	std::wstring monitorId; // slot uid: separates taps of the same plug-in used in several slots
 	size_t channelCount;
 	unsigned effectChannelCount;
 	size_t effectCount = 0;

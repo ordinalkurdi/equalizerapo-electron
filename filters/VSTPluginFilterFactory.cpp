@@ -36,6 +36,7 @@ vector<IFilter*> VSTPluginFilterFactory::createFilter(const wstring& configPath,
 		wstring chunkData;
 		unordered_map<wstring, float> paramMap;
 		bool liveMonitor = false;
+		wstring monitorId;
 		vector<wstring> parts = StringHelper::splitQuoted(parameters, ' ');
 		for (unsigned i = 0; i + 1 < parts.size(); i += 2)
 		{
@@ -69,6 +70,11 @@ vector<IFilter*> VSTPluginFilterFactory::createFilter(const wstring& configPath,
 			else if (key == L"LiveMonitor")
 			{
 				liveMonitor = value == L"on" || value == L"1" || value == L"true";
+			}
+			else if (key == L"MonitorId")
+			{
+				// stable id of the slot (its uid), so every slot gets its own tap even with the same plug-in
+				monitorId = value;
 			}
 			else
 			{
@@ -122,7 +128,7 @@ vector<IFilter*> VSTPluginFilterFactory::createFilter(const wstring& configPath,
 			if (create)
 			{
 				void* mem = MemoryHelper::alloc(sizeof(VSTPluginFilter));
-				filter = new(mem) VSTPluginFilter(library, chunkData, paramMap, liveMonitor);
+				filter = new(mem) VSTPluginFilter(library, chunkData, paramMap, liveMonitor, monitorId);
 			}
 		}
 	}

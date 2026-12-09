@@ -29,7 +29,14 @@ export function slotLines(slot: Slot): string[] {
     case 'convolution':
       return slot.file.trim() ? [`Convolution: ${slot.file.trim()}`] : []
     case 'vst':
-      return slot.library.trim() ? [`VSTPlugin: Library "${slot.library.trim()}"${slot.extra.trim() ? ' ' + slot.extra.trim() : ''}`] : []
+      return slot.library.trim()
+        ? [
+            `VSTPlugin: Library "${slot.library.trim()}"${slot.extra.trim() ? ' ' + slot.extra.trim() : ''}` +
+              // LiveMonitor makes the APO publish the signal entering this slot (the output of the slots before
+              // it) in shared memory; MonitorId is the slot uid, so each slot has its own tap.
+              (slot.enabled ? ` LiveMonitor on MonitorId ${slot.uid}` : '')
+          ]
+        : []
     case 'copy':
       return slot.expr.trim() ? [`Copy: ${slot.expr.trim()}`] : []
     case 'custom':

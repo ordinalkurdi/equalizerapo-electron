@@ -24,8 +24,8 @@
 
 using namespace std;
 
-VSTPluginFilter::VSTPluginFilter(std::shared_ptr<VSTPluginLibrary> library, std::wstring chunkData, std::unordered_map<std::wstring, float> paramMap, bool liveMonitor)
-	: library(library), chunkData(chunkData), paramMap(paramMap), liveMonitor(liveMonitor)
+VSTPluginFilter::VSTPluginFilter(std::shared_ptr<VSTPluginLibrary> library, std::wstring chunkData, std::unordered_map<std::wstring, float> paramMap, bool liveMonitor, std::wstring monitorId)
+	: library(library), chunkData(chunkData), paramMap(paramMap), liveMonitor(liveMonitor), monitorId(monitorId)
 {
 	libPath = library->getLibPath();
 }
@@ -72,7 +72,7 @@ std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned
 	prepareForProcessing(sampleRate, maxFrameCount);
 
 	if (liveMonitor && !skipProcessing)
-		tapWriter.attach(libPath, (unsigned)channelCount, sampleRate);
+		tapWriter.attach(libPath, monitorId, (unsigned)channelCount, sampleRate);
 
 	// 2 times for input and output
 	emptyChannelCount = 2 * (effectCount * effectChannelCount - channelCount);

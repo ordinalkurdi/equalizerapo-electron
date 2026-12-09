@@ -30,7 +30,10 @@
  *      * feed the live input signal into its own instance of the plugin so
  *        that the plugin's own GUI (analyzers, meters, ...) moves.
  *
- * One "slot" exists per plugin library path.
+ * One "slot" exists per plugin instance. The key is the normalized library path plus the slot's
+ * MonitorId (the slot uid the Studio writes into the VSTPlugin config line), so the same plug-in
+ * used in several slots of a chain does not share one tap. Without a MonitorId the library path
+ * alone is the key, like older builds.
  */
 
 #include <atomic>
@@ -39,13 +42,13 @@
 
 namespace LevelTap
 {
-	constexpr int kSlotCount = 16;
+	constexpr int kSlotCount = 64;
 	constexpr int kMaxMeterChannels = 8;
 	constexpr int kTapChannels = 2;
 	constexpr int kTapFrames = 16384; // must be a power of two
 	constexpr int kScopeColumns = 256;
 	constexpr uint32_t kMagic = 0x4C504145; // 'EAPL'
-	constexpr uint32_t kVersion = 1;
+	constexpr uint32_t kVersion = 2; // 2: kSlotCount = 64, instance keys
 
 	struct Slot
 	{
@@ -76,6 +79,9 @@ namespace LevelTap
 
 	// Normalized (full path, lower case) hash of a plugin path. Never 0.
 	uint64_t keyForPath(const std::wstring& libPath);
+	// Key of one plug-in instance: the path hash combined with the slot's MonitorId.
+	// An empty instanceId returns keyForPath() (older configs without MonitorId).
+	uint64_t keyForInstance(const std::wstring& libPath, const std::wstring& instanceId);
 
 	// ---------------------------------------------------------------- APO side
 	class LevelTapWriter
@@ -85,6 +91,7 @@ namespace LevelTap
 
 		// Not realtime safe. Returns false if the region is not available.
 		bool attach(const std::wstring& libPath, unsigned channelCount, float sampleRate);
+		bool attach(const std::wstring& libPath, const std::wstring& instanceId, unsigned channelCount, float sampleRate);
 		void detach();
 
 		// Realtime safe. Does nothing if not attached.
@@ -130,6 +137,8 @@ namespace LevelTap
 		bool isOpen() const;
 
 		int findSlot(const std::wstring& libPath) const;
+		// Finds the tap of one plug-in instance. Falls back to the path-only slot of older builds.
+		int findSlot(const std::wstring& libPath, const std::wstring& instanceId) const;
 		bool read(int slotIndex, Snapshot& snapshot);
 		// copies the last 'count' scope columns (oldest first); each column is 4 floats
 		void readScope(int slotIndex, float* dest, unsigned count) const;

@@ -28,22 +28,54 @@ namespace LevelTap
 {
 	static const wchar_t* kMappingName = L"Global\\EqualizerAPO.LevelTap.v1";
 
+	namespace
+	{
+		std::wstring normalizedPath(const std::wstring& libPath)
+		{
+			wchar_t full[MAX_PATH * 2];
+			DWORD len = GetFullPathNameW(libPath.c_str(), (DWORD)(sizeof(full) / sizeof(wchar_t)), full, NULL);
+			return (len > 0 && len < sizeof(full) / sizeof(wchar_t)) ? std::wstring(full, len) : libPath;
+		}
+
+		void hashText(uint64_t& h, const std::wstring& text)
+		{
+			for (wchar_t c : text)
+			{
+				if (c == L'/')
+					c = L'\\';
+				c = (wchar_t)towlower(c);
+				h ^= (uint64_t)(c & 0xFF);
+				h *= 1099511628211ULL;
+				h ^= (uint64_t)((c >> 8) & 0xFF);
+				h *= 1099511628211ULL;
+			}
+		}
+	}
+
 	uint64_t keyForPath(const wstring& libPath)
 	{
 		if (libPath.empty())
 			return 0;
 
-		wchar_t full[MAX_PATH * 2];
-		DWORD len = GetFullPathNameW(libPath.c_str(), (DWORD)(sizeof(full) / sizeof(wchar_t)), full, NULL);
-		wstring normalized = (len > 0 && len < sizeof(full) / sizeof(wchar_t)) ? wstring(full, len) : libPath;
-
-		// FNV-1a over the lower-cased path
 		uint64_t h = 1469598103934665603ULL;
-		for (wchar_t c : normalized)
+		hashText(h, normalizedPath(libPath));
+		return h == 0 ? 1 : h;
+	}
+
+	uint64_t keyForInstance(const wstring& libPath, const wstring& instanceId)
+	{
+		if (instanceId.empty())
+			return keyForPath(libPath);
+		if (libPath.empty())
+			return 0;
+
+		// Separate the two parts with a NUL so "ab"+"c" and "a"+"bc" get different keys.
+		uint64_t h = 1469598103934665603ULL;
+		hashText(h, normalizedPath(libPath));
+		h ^= 0ULL;
+		h *= 1099511628211ULL;
+		for (wchar_t c : instanceId)
 		{
-			if (c == L'/')
-				c = L'\\';
-			c = (wchar_t)towlower(c);
 			h ^= (uint64_t)(c & 0xFF);
 			h *= 1099511628211ULL;
 			h ^= (uint64_t)((c >> 8) & 0xFF);
@@ -110,9 +142,14 @@ namespace LevelTap
 
 	bool LevelTapWriter::attach(const wstring& libPath, unsigned channelCount, float sampleRate)
 	{
+		return attach(libPath, wstring(), channelCount, sampleRate);
+	}
+
+	bool LevelTapWriter::attach(const wstring& libPath, const wstring& instanceId, unsigned channelCount, float sampleRate)
+	{
 		detach();
 
-		uint64_t key = keyForPath(libPath);
+		uint64_t key = keyForInstance(libPath, instanceId);
 		if (key == 0)
 			return false;
 
@@ -323,8 +360,21 @@ namespace LevelTap
 
 	int LevelTapReader::findSlot(const wstring& libPath) const
 	{
+		return findSlot(libPath, wstring());
+	}
+
+	int LevelTapReader::findSlot(const wstring& libPath, const wstring& instanceId) const
+	{
 		if (region == nullptr)
 			return -1;
+
+		if (!instanceId.empty())
+		{
+			uint64_t exact = keyForInstance(libPath, instanceId);
+			for (int i = 0; i < kSlotCount; i++)
+				if (region->slotArray[i].keyHash.load() == exact)
+					return i;
+		}
 
 		uint64_t key = keyForPath(libPath);
 		if (key == 0)
