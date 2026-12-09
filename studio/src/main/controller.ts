@@ -145,7 +145,15 @@ export class Controller extends EventEmitter {
   }
 
   async openPanel(options: PanelOptions): Promise<void> {
-    await this.engine.openPanel(options)
+    // A plug-in window always listens to the strip's own device (the source). The Listen output is only
+    // there for the user's ears: feeding it to the window would show the wrong signal, and with a loopback
+    // source it could even build a feedback loop.
+    const strip = this.strips.find((s) => s.id === options.stripId)
+    await this.engine.openPanel({
+      ...options,
+      sourceId: strip && strip.physicalId ? strip.physicalId : options.sourceId,
+      listenId: strip?.listenId ?? ''
+    })
   }
 
   async closePanel(stripId: string, slotKey: string): Promise<void> {

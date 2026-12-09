@@ -16,7 +16,7 @@
 //   listen <stripId> <sourceId> <sourceIsCapture 0|1> <targetId> [<latencyMs>]
 //                                             play the (APO processed) signal of a device on another output
 //   unlisten <stripId>
-//   panel <stripId> <slotKey> <library> <extra> <ownerHwnd> <sourceId> <sourceIsCapture 0|1>
+//   panel <stripId> <slotKey> <library> <extra> <ownerHwnd> <sourceId> <sourceIsCapture 0|1> <listenId>
 //                                             open the window of a VST plug-in (extra = options after Library "...").
 //                                             It is owned by ownerHwnd, opens at the mouse cursor and gets the live audio of
 //                                             sourceId, so the plug-in's meters react.
@@ -275,6 +275,8 @@ void handle(const std::vector<std::string>& p)
 		if (p.size() >= 8)
 			ctx.sourceId = fromUtf8(p[7]);
 		ctx.sourceIsCapture = p.size() >= 9 && p[8] == "1";
+		if (p.size() >= 10)
+			ctx.listenId = fromUtf8(p[9]); // only to recognise and refuse it, never to feed the panel
 		std::wstring error;
 		if (panels->open(p[2], p[3], fromUtf8(p[4]), p.size() >= 6 ? fromUtf8(p[5]) : L"", ctx, error))
 			reply(id, true, "");

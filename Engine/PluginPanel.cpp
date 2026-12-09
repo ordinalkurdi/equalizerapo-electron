@@ -283,10 +283,9 @@ struct Panel
 
 	void setupFeeding()
 	{
-		// Live audio is needed only when the user explicitly enables LiveMonitor.
-		// Capturing and processing audio on every editor's UI thread wastes CPU
-		// and can make third-party plug-in windows render at a low frame rate.
-		if (!initial.liveMonitor)
+		// The panel listens to the strip's source device only. Older builds could hand the Listen output
+		// over as the source; refuse that here, so a window can never show (or loop back) the wrong signal.
+		if (!context.listenId.empty() && lstrcmpiW(context.sourceId.c_str(), context.listenId.c_str()) == 0)
 			return;
 
 		std::wstring ignored;

@@ -28,6 +28,8 @@ export interface PanelOptions {
   owner: string
   sourceId: string
   sourceIsCapture: boolean
+  /** the strip's Listen output ('' = not listening); the panel must never be fed from it */
+  listenId?: string
 }
 
 /**

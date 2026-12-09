@@ -125,6 +125,33 @@ describe('Controller: effects through the Windows APO', () => {
     c.dispose()
   })
 
+  it('feeds plug-in windows from the strip source, never from the Listen output', async () => {
+    const engine = new MockEngine()
+    const c = new Controller(engine, tmp())
+    const s = strip('s1')
+    s.listenId = 'out-headphones'
+    s.listenName = 'Headphones (USB DAC)'
+    c.setStrips([s])
+    const seen: { sourceId: string; listenId?: string }[] = []
+    engine.openPanel = async (o) => {
+      seen.push(o)
+    }
+    // a stale renderer state that points at the Listen output is corrected by the controller
+    await c.openPanel({
+      stripId: 's1',
+      slotKey: 'u1',
+      library: 'C:\\VST3\\Comp.vst3',
+      extra: '',
+      owner: '0',
+      sourceId: 'out-headphones',
+      sourceIsCapture: false
+    })
+    expect(seen).toHaveLength(1)
+    expect(seen[0].sourceId).toBe(s.physicalId)
+    expect(seen[0].listenId).toBe('out-headphones')
+    c.dispose()
+  })
+
   it('clearing the device only rewrites the APO config', async () => {
     const store = tmp()
     const c = new Controller(new MockEngine(), store)

@@ -1,0 +1,46 @@
+{
+  "createdAt": "2026-12-09T15:28:20.810Z",
+  "root": "D:\\New folder\\equalizerapo-electron",
+  "files": [
+    {
+      "path": "studio/src/main/controller.ts",
+      "sha256": "50a117a3509d",
+      "bytes": 5437
+    },
+    {
+      "path": "studio/src/main/engine/Engine.ts",
+      "sha256": "83a9fda4c12c",
+      "bytes": 2074
+    },
+    {
+      "path": "studio/src/main/engine/NativeEngine.ts",
+      "sha256": "9691f8db38e0",
+      "bytes": 4932
+    },
+    {
+      "path": "Engine/PluginPanel.h",
+      "sha256": "b107c92cdff9",
+      "bytes": 1800
+    },
+    {
+      "path": "Engine/PluginPanel.cpp",
+      "sha256": "2be1a72a0ad3",
+      "bytes": 17043
+    },
+    {
+      "path": "Engine/EngineHost.cpp",
+      "sha256": "eed3afecffa0",
+      "bytes": 10342
+    },
+    {
+      "path": "studio/tests/fake-engine.cjs",
+      "sha256": "e3c2be0e5a53",
+      "bytes": 1942
+    },
+    {
+      "path": "studio/tests/engine.test.ts",
+      "sha256": "89e10f3949b8",
+      "bytes": 9543
+    }
+  ]
+}
