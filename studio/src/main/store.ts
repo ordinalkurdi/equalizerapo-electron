@@ -81,7 +81,11 @@ export class Store {
           })
         }
       })
-      return { strips, selected: strips.some((x) => x.id === s.selected) ? s.selected : (strips[0]?.id ?? '') }
+      return {
+        strips,
+        selected: strips.some((x) => x.id === s.selected) ? s.selected : (strips[0]?.id ?? ''),
+        autoApplyOnStart: s.autoApplyOnStart !== false
+      }
     } catch {
       return { strips: [], selected: '' }
     }

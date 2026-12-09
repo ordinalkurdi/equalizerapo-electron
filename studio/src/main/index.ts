@@ -99,12 +99,12 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('state:save', (_e, state: AppState) => {
     controller.setStrips(state.strips)
+    controller.setAutoApplyOnStart(state.autoApplyOnStart !== false)
     store.save(state)
   })
   ipcMain.handle('devices', () => controller.devices())
   ipcMain.handle('status', () => controller.status())
   ipcMain.handle('assign', (_e, strip: Strip) => controller.assign(strip))
-  ipcMain.handle('apo:state', (_e, physicalId: string) => controller.apoState(physicalId))
   ipcMain.handle('listen', (_e, strip: Strip) => controller.listen(strip))
   ipcMain.handle('release', (_e, id: string) => controller.release(id))
   ipcMain.handle('presets', () => store.presets())
@@ -152,10 +152,24 @@ app.whenReady().then(async () => {
 
   createWindow()
 
-  // start the streams of the saved strips, then watch the driver / device state
+  // start the streams of the saved strips, then watch the driver / device state. Wait for the window so the
+  // "applying..." messages of the startup pass are visible (a first install may ask for administrator rights).
   const state = store.load()
   controller.setStrips(state.strips)
-  void controller.restoreAll().then(() => controller.pollStatus())
+  controller.setAutoApplyOnStart(state.autoApplyOnStart !== false)
+  const start = (): void => void controller.restoreAll().then(() => controller.pollStatus())
+  let started = false
+  const startOnce = (): void => {
+    if (started) return
+    started = true
+    start()
+  }
+  if (win) {
+    win.webContents.once('did-finish-load', startOnce)
+    // never hold the streams back if the page reports the load before this line (or fails to)
+    win.webContents.once('did-fail-load', startOnce)
+    setTimeout(startOnce, 4000).unref()
+  } else startOnce()
   setInterval(() => void controller.pollStatus(), 2500).unref()
 })
 
@@ -198,5 +212,5 @@ function demoState(): AppState {
   c.volumeDb = 4.5
   c.slots[0] = { type: 'preamp', enabled: true, uid: newUid(), gain: -3 }
   const d = newStrip(3, 'demo-d')
-  return { strips: [a, b, c, d], selected: 'demo-a' }
+  return { strips: [a, b, c, d], selected: 'demo-a', autoApplyOnStart: true }
 }

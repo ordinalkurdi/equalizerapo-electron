@@ -113,15 +113,16 @@ button { font: inherit; color: inherit; }
 .fl-select.preset { width: 130px; height: 18px; }
 .fl-select.preset::after { top: 1px; }
 .fl-delayrow { display: flex; align-items: center; gap: 6px; padding: 2px 8px 4px; flex: none; }
+.fl-applyrow { display: flex; gap: 6px; padding: 1px 6px 5px; flex: none; }
+.fl-applybtn { flex: 1; height: 24px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+  background: linear-gradient(#48564a, #384439); border: 1px solid #5d7a45; border-radius: 2px; color: #d9e8c9;
+  font-size: 11px; letter-spacing: 0.02em; }
+.fl-applybtn::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--led); box-shadow: 0 0 5px #9be31a88; }
+.fl-applybtn:hover:not(:disabled) { background: linear-gradient(#55654f, #414f40); border-color: #8fbb4a; color: #f1f8e8; }
+.fl-applybtn:active:not(:disabled) { background: #35402f; }
+.fl-applybtn:disabled { opacity: 0.4; cursor: default; }
+.fl-applybtn.busy::before { background: #e3c21a; box-shadow: 0 0 5px #e3c21a88; }
 .fl-hint { padding: 0 8px 4px; color: #a1abb2; font-size: 10px; min-height: 14px; flex: none; }
-.fl-aporow { display: flex; align-items: center; gap: 6px; padding: 0 8px 5px; flex: none; }
-.fl-apostate { flex: 1; min-width: 0; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fl-apostate.ok { color: var(--led); }
-.fl-apostate.warn { color: #e8c547; }
-.fl-apobtn { height: 20px; padding: 0 8px; flex: none; background: #3d4449; border: 1px solid var(--edge); border-radius: 2px; color: #dfe5e9; cursor: pointer; }
-.fl-apobtn:hover:not(:disabled) { background: #4b535a; }
-.fl-apobtn.attention { border-color: #b8912a; color: #ffd966; }
-.fl-apobtn:disabled { opacity: 0.4; cursor: default; }
 
 .fl-roundbtn { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; padding: 0; cursor: pointer;
   background: radial-gradient(circle at 35% 30%, #3f464c, #22272b); border: 2px solid #727b82; color: #b4bcc2; }
@@ -218,8 +219,12 @@ input:disabled, select:disabled { color: #5b656c; }
 .bands select { width: 52px; }
 
 /* ======================= status bar, dialog ======================= */
-.statusbar { display: flex; justify-content: space-between; gap: 12px; padding: 2px 10px; background: #1c2024; color: #8d979e; font-size: 10px; flex: none; }
-.chip { color: #9bb0a0; }
+.statusbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 10px; background: #1c2024; color: #8d979e; font-size: 10px; flex: none; }
+.statusbar .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.autoapply { display: flex; align-items: center; gap: 4px; color: #9aa4ab; cursor: pointer; white-space: nowrap; user-select: none; }
+.autoapply input { width: 11px; height: 11px; margin: 0; accent-color: var(--led); cursor: pointer; }
+.autoapply:hover { color: #cfd6db; }
+.chip { color: #9bb0a0; white-space: nowrap; }
 .chip.warn { color: #e3a21a; }
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 50; }
 .dialog { background: #2f353a; border: 1px solid var(--edge); border-radius: 4px; padding: 14px; min-width: 300px; display: flex; flex-direction: column; gap: 10px; }

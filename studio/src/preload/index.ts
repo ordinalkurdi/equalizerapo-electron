@@ -13,7 +13,6 @@ const api: StudioApi = {
   devices: () => ipcRenderer.invoke('devices'),
   status: () => ipcRenderer.invoke('status'),
   assign: (s) => ipcRenderer.invoke('assign', s),
-  apoState: (id) => ipcRenderer.invoke('apo:state', id),
   listen: (s) => ipcRenderer.invoke('listen', s),
   release: (id) => ipcRenderer.invoke('release', id),
   presets: () => ipcRenderer.invoke('presets'),

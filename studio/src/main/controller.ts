@@ -1,9 +1,15 @@
 import { EventEmitter } from 'node:events'
-import type { ApoState, AssignResult, EngineStatus, PhysicalDevice, Strip } from '../shared/types'
+import type { AssignResult, EngineStatus, PhysicalDevice, Strip } from '../shared/types'
 import type { Engine, PanelOptions } from './engine/Engine'
 import { Store } from './store'
 
 const same = (a: string, b: string): boolean => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase()
+
+export interface ApplyAllResult {
+  total: number
+  applied: number
+  failed: number
+}
 
 /**
  * Applies the strips to their real devices through the Equalizer APO (the way the original Equalizer APO works) and
@@ -17,6 +23,7 @@ export class Controller extends EventEmitter {
   private deviceKey = '' // ids of the devices seen last: '' = not looked yet
   private deviceIds = new Set<string>() // the ids themselves, to see what was just added
   private applyTried = new Set<string>() // endpoints we already installed for in this run (no UAC loops)
+  private autoApplyOnStart = true
 
   constructor(
     private engine: Engine,
@@ -36,6 +43,11 @@ export class Controller extends EventEmitter {
 
   setStrips(strips: Strip[]): void {
     this.strips = strips
+  }
+
+  /** app start only: when off, the saved configs are still written, but nothing is installed or repaired */
+  setAutoApplyOnStart(on: boolean): void {
+    this.autoApplyOnStart = on
   }
 
   devices() {
@@ -146,24 +158,6 @@ export class Controller extends EventEmitter {
     }
   }
 
-  /**
-   * What Windows does with this device right now. The window uses it to tell "the effects are in the signal"
-   * from "the APO is missing / broken here", and offers the manual "Apply to APO" for the second case.
-   */
-  async apoState(physicalId: string): Promise<ApoState> {
-    if (!physicalId) return { ready: false, applied: false, needsRepair: false }
-    try {
-      const st = await this.engine.apoStatus(physicalId)
-      return {
-        ready: st.registered && st.audioDgOk,
-        applied: st.installed && !st.needsRepair && same(st.configPath, this.store.apoDir),
-        needsRepair: st.needsRepair
-      }
-    } catch {
-      return { ready: false, applied: false, needsRepair: false }
-    }
-  }
-
   /** (re)starts listening to the strip on its listen output; stops when no output is chosen */
   async listen(strip: Strip): Promise<AssignResult> {
     await this.release(strip.id)
@@ -184,15 +178,48 @@ export class Controller extends EventEmitter {
     }
   }
 
+  /**
+   * Applies every strip that has a device, one after the other (startup, and "apply all" on demand). An endpoint that
+   * is already installed only gets a status check, so a normal start shows no administrator prompt. Never throws:
+   * one refused prompt must not stop the other devices.
+   */
+  async applyAll(): Promise<ApplyAllResult> {
+    for (const s of this.strips) this.store.writeConfig(s)
+    this.store.writeApoConfig(this.strips)
+
+    const targets = this.strips.filter((s) => s.physicalId)
+    if (targets.length === 0) return { total: 0, applied: 0, failed: 0 }
+
+    this.emit('message', `Applying effects to ${targets.length} device${targets.length === 1 ? '' : 's'}...`)
+    let applied = 0
+    let failed = 0
+    for (const s of targets) {
+      const r = await this.assign(s)
+      if (r.ok) applied++
+      else {
+        failed++
+        this.emit('message', `"${s.name}": ${r.error}`)
+      }
+    }
+    this.emit(
+      'message',
+      failed === 0
+        ? `Effects applied to ${applied === 1 ? 'the device' : `all ${applied} devices`}.`
+        : `${applied} of ${targets.length} devices updated, ${failed} failed.`
+    )
+    return { total: targets.length, applied, failed }
+  }
+
   /** app start: make sure every saved strip is applied, then resume listening */
   async restoreAll(): Promise<void> {
+    if (this.autoApplyOnStart) await this.applyAll()
+    else {
+      for (const s of this.strips) this.store.writeConfig(s)
+      this.store.writeApoConfig(this.strips)
+    }
+
     for (const s of this.strips) {
       if (!s.physicalId) continue
-      const r = await this.assign(s)
-      if (!r.ok) {
-        this.emit('message', `"${s.name}": ${r.error}`)
-        continue
-      }
       const l = await this.listen(s)
       if (!l.ok) this.emit('message', `"${s.name}": ${l.error}`)
     }

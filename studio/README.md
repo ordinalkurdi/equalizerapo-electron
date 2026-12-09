@@ -54,6 +54,17 @@ the effects run through the Windows APO, like in the original Equalizer APO.
   while listening.
 
 ## Applying effects to a device
+There are two ways to apply a strip: choosing a device does it automatically, and the **Apply to APO** button above the
+hint re-applies the selected strip at any time (useful after a driver update, a repair, or when a device came back with a
+new endpoint id). Both wait for the elevated helper and verify the result; if you decline the administrator prompt the
+error stays in the hint line and the effects are not marked as applied.
+
+On startup the app re-applies **every** saved strip to its device (same as the button, one device after the other) before
+it resumes the Listen streams, so effects come back even if Windows repaired the audio stack in between. Endpoints that
+are already installed only get a status check, so a normal start shows no prompt; one refused device does not stop the
+others. Turn this off with **Auto-apply on start** in the status bar (saved in `studio.json`); the configs are still
+written, only installing / repairing is skipped.
+
 Choosing a device makes the helper start an **elevated process** (UAC prompt, first time per device): it registers
 `EqualizerAPO.dll`, turns off the protected audiodg (required for unsigned APOs), installs the APO on that device, points
 `HKLM\SOFTWARE\EqualizerAPO\ConfigPath` at `<data dir>\apo`, gives LOCAL SERVICE read access and restarts the audio

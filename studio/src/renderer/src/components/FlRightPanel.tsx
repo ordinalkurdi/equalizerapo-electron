@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
-import type { ApoState, PhysicalDevice, Slot, Strip } from '../../../shared/types'
+import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
 import { stripToConfig } from '../../../shared/configWriter'
 import type { VstPlugin } from '../../../shared/plugins'
 import { Icon } from './Icons'
@@ -11,12 +11,9 @@ interface Props {
   strip: Strip | null
   devices: PhysicalDevice[]
   hint: string
-  /** what Windows does with the selected strip's device (null: not known yet) */
-  apo: ApoState | null
-  applyingApo: boolean
-  /** installs / repairs the APO on the strip's device by hand */
-  onApplyToApo: () => void
   openPanels: Set<string>
+  applying: boolean
+  onApply: () => void
   onChooseDevice: (device: PhysicalDevice | null) => void
   onSlotChange: (index: number, slot: Slot) => void
   onChooseListen: (device: PhysicalDevice | null) => void
@@ -42,11 +39,6 @@ export function FlRightPanel(p: Props): ReactElement {
   const outputs = p.devices.filter((d) => d.kind === 'output')
   const inputs = p.devices.filter((d) => d.kind === 'input')
   const win = (a: 'minimize' | 'maximize' | 'close'): void => void window.studio.windowControl(a)
-
-  // The automatic apply can miss (a device added while the app ran, a refused administrator prompt, an APO that
-  // Windows no longer loads), so the row below always offers the manual way in.
-  const connected = !!strip?.physicalId && (p.devices.length === 0 || p.devices.some((d) => d.id === strip.physicalId))
-  const apoText = !connected ? 'Device not connected' : !p.apo ? 'Checking...' : p.apo.applied ? 'Applied' : p.apo.needsRepair ? 'Needs repair' : 'Not applied yet'
 
   return (
     <aside className="fl-right">
@@ -111,24 +103,17 @@ export function FlRightPanel(p: Props): ReactElement {
           </label>
         </div>
       )}
+      <div className="fl-applyrow">
+        <button
+          className={`fl-applybtn${p.applying ? ' busy' : ''}`}
+          disabled={!strip || !strip.physicalId || p.applying}
+          onClick={p.onApply}
+          title="Write these effects to Equalizer APO now (installs or repairs the APO on the device if needed)"
+        >
+          {p.applying ? 'Applying...' : 'Apply to APO'}
+        </button>
+      </div>
       <div className="fl-hint">{p.hint}</div>
-      {strip?.physicalId && (
-        <div className="fl-aporow">
-          <span className={`fl-apostate${p.apo?.applied ? ' ok' : p.apo && !p.apo.applied ? ' warn' : ''}`}>{apoText}</span>
-          <button
-            className={`fl-apobtn${p.apo && !p.apo.applied ? ' attention' : ''}`}
-            disabled={!connected || p.applyingApo}
-            onClick={p.onApplyToApo}
-            title={
-              connected
-                ? 'Install or repair Equalizer APO on this device so the effects really reach the sound (administrator prompt)'
-                : 'Plug the device in first'
-            }
-          >
-            {p.applyingApo ? 'Applying...' : p.apo?.applied ? 'Re-apply' : 'Apply to APO'}
-          </button>
-        </div>
-      )}
 
       <div className="fl-slots">
         {strip?.slots.map((slot, i) => (

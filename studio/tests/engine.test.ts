@@ -233,46 +233,79 @@ describe('Controller: effects through the Windows APO', () => {
     c.dispose()
   })
 
-  it('reports whether Windows loads the effects, for the "Apply to APO" button', async () => {
+  it('applies every strip device at startup, one after the other', async () => {
     const store = tmp()
-    const c = new Controller(new MockEngine(), store)
-    const s = strip('s7')
-    c.setStrips([s])
-    // nothing installed yet: the button offers to apply
-    expect(await c.apoState(s.physicalId)).toEqual({ ready: true, applied: false, needsRepair: false })
-    await c.assign(s)
-    // installed with this app's config folder: the effects really are in the signal
-    expect(await c.apoState(s.physicalId)).toEqual({ ready: true, applied: true, needsRepair: false })
-    expect(await c.apoState('')).toEqual({ ready: false, applied: false, needsRepair: false })
+    const engine = new MockEngine()
+    const installs: string[] = []
+    const original = engine.apoInstall.bind(engine)
+    engine.apoInstall = async (id: string, dir: string) => {
+      installs.push(id)
+      return original(id, dir)
+    }
+    const a = strip('start-a', 'output', 'out-speakers')
+    const b = strip('start-b', 'output', 'out-headphones')
+    const m = strip('start-m', 'input', 'in-mic')
+    const empty = newStrip(3, 'start-empty')
+    store.save({ strips: [a, b, m, empty], selected: 'start-a' })
+
+    const c = new Controller(engine, store)
+    c.setStrips([a, b, m, empty])
+    const result = await c.applyAll()
+
+    expect(result).toEqual({ total: 3, applied: 3, failed: 0 })
+    expect(installs.sort()).toEqual(['in-mic', 'out-headphones', 'out-speakers'])
+    // the empty strip has no device and must not be touched
+    expect(readFileSync(join(store.apoDir, 'config.txt'), 'utf8')).not.toContain('start-empty')
     c.dispose()
   })
 
-  it('a manual apply still installs after the automatic one was refused', async () => {
-    const engine = new MockEngine()
+  it('startup auto-apply can be turned off; the saved configs are still written', async () => {
     const store = tmp()
-    const NEW = `{0.0.0.00000000}.{ffffffff-1234-1234-1234-1234567890ab}`
-    const original = engine.apoInstall.bind(engine)
-    let refuse = true
+    const engine = new MockEngine()
     let installs = 0
+    const original = engine.apoInstall.bind(engine)
     engine.apoInstall = async (id: string, dir: string) => {
-      if (refuse) throw new Error('Administrator permission is needed to install the effect and was not granted.')
       installs++
       return original(id, dir)
     }
-    let devices = [{ id: `{0.0.0.00000000}.${GUID}`, name: 'Speakers (Test)', kind: 'output' as const }]
-    engine.devices = async () => devices
-    const c = new Controller(engine, store)
-    const s = strip('s8', 'output', NEW)
-    c.setStrips([s])
-    await c.pollStatus()
-    devices = [...devices, { id: NEW, name: 'Headphones', kind: 'output' as const }]
-    await c.pollStatus() // the automatic attempt, refused
-    expect((await c.apoState(NEW)).applied).toBe(false)
+    const s = strip('manual-a', 'output', 'out-speakers')
+    store.save({ strips: [s], selected: 'manual-a' })
 
-    refuse = false
-    expect(await c.assign(s)).toEqual({ ok: true }) // the user presses "Apply to APO"
+    const c = new Controller(engine, store)
+    c.setStrips([s])
+    c.setAutoApplyOnStart(false)
+    await c.restoreAll()
+    expect(installs).toBe(0)
+    expect((await engine.apoStatus('out-speakers')).installed).toBe(false)
+    expect(readFileSync(store.configPath(s), 'utf8')).toContain('Preamp: 4.5 dB')
+
+    c.setAutoApplyOnStart(true)
+    await c.restoreAll()
     expect(installs).toBe(1)
-    expect((await c.apoState(NEW)).applied).toBe(true)
+    c.dispose()
+  })
+
+  it('one refused device does not stop the startup apply', async () => {
+    const store = tmp()
+    const engine = new MockEngine()
+    const original = engine.apoInstall.bind(engine)
+    engine.apoInstall = async (id: string, dir: string) => {
+      if (id === 'out-headphones') throw new Error('Administrator permission is needed and was not granted.')
+      return original(id, dir)
+    }
+    const a = strip('mix-a', 'output', 'out-speakers')
+    const b = strip('mix-b', 'output', 'out-headphones')
+    store.save({ strips: [a, b], selected: 'mix-a' })
+
+    const c = new Controller(engine, store)
+    c.setStrips([a, b])
+    const messages: string[] = []
+    c.on('message', (m) => messages.push(m))
+    const result = await c.applyAll()
+
+    expect(result).toEqual({ total: 2, applied: 1, failed: 1 })
+    expect(messages.some((m) => m.includes('Administrator permission'))).toBe(true)
+    expect((await engine.apoStatus('out-speakers')).installed).toBe(true)
     c.dispose()
   })
 })
@@ -363,5 +396,13 @@ describe('Store', () => {
     expect(store.presets()).toEqual(['Bass boost'])
     expect(store.loadPreset('Bass boost')?.slots[0]).toMatchObject({ type: 'delay', enabled: true, value: 5, unit: 'ms' }) // (with a fresh uid)
     expect(store.loadPreset('nope')).toBeNull()
+  })
+
+  it('auto-applies on start unless it was turned off', () => {
+    const store = tmp()
+    store.save({ strips: [strip('a')], selected: 'a' })
+    expect(store.load().autoApplyOnStart).toBe(true) // old files without the field
+    store.save({ strips: [strip('a')], selected: 'a', autoApplyOnStart: false })
+    expect(store.load().autoApplyOnStart).toBe(false)
   })
 })

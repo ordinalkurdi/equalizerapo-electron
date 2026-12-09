@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ApoState, AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
+import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
 import { newStrip, swapSlots } from '../../shared/effects'
 import type { VstPlugin } from '../../shared/plugins'
 import { setLevels } from './levelStore'
@@ -20,8 +20,7 @@ export function App(): ReactElement {
   const [confirmDelete, setConfirmDelete] = useState('')
   const [saveName, setSaveName] = useState<string | null>(null) // preset name dialog
   const [openPanels, setOpenPanels] = useState<Set<string>>(new Set()) // 'stripId:slot' of open plug-in windows
-  const [apo, setApo] = useState<ApoState | null>(null) // what Windows does with the selected strip's device
-  const [applyingApo, setApplyingApo] = useState(false)
+  const [applying, setApplying] = useState(false)
   const stateRef = useRef<AppState | null>(null)
   stateRef.current = state
   const loaded = useRef(false)
@@ -79,29 +78,6 @@ export function App(): ReactElement {
 
   const strips = state?.strips ?? []
   const selected = strips.find((s) => s.id === state?.selected) ?? null
-  const selectedDeviceId = selected?.physicalId ?? ''
-
-  // Is the APO really loaded on the selected strip's device? Re-checked when the chosen device changes, when a
-  // device is plugged in / removed, and every few seconds (an automatic install in the main process finishes later
-  // than the change itself), so an apply that did not happen becomes visible instead of silently doing nothing.
-  useEffect(() => {
-    if (!selectedDeviceId) {
-      setApo(null)
-      return
-    }
-    let alive = true
-    const check = (): void => {
-      void window.studio.apoState(selectedDeviceId).then((s) => {
-        if (alive) setApo(s)
-      })
-    }
-    check()
-    const timer = window.setInterval(check, 5000)
-    return () => {
-      alive = false
-      window.clearInterval(timer)
-    }
-  }, [selectedDeviceId, devices])
 
   const patchStrip = useCallback((id: string, patch: Partial<Strip> | ((s: Strip) => Partial<Strip>)) => {
     setState((cur) =>
@@ -151,7 +127,6 @@ export function App(): ReactElement {
       return
     }
     const r = await window.studio.assign(next)
-    setApo(await window.studio.apoState(next.physicalId))
     if (r.ok) {
       setHint('')
       flash(`Effects are active on "${next.physicalName}". Applications that use it hear them (restart a running app once).`)
@@ -161,20 +136,24 @@ export function App(): ReactElement {
     }
   }
 
-  /**
-   * The manual way in: set the APO up again on the strip's device. Needed when the automatic apply did not run
-   * (a device plugged in while the app was busy, a refused administrator prompt, an APO Windows no longer loads).
-   */
+  /** push the current strip to its device now (also installs / repairs Equalizer APO there if needed) */
   const applyToApo = async (s: Strip): Promise<void> => {
-    if (!s.physicalId || applyingApo) return
-    setApplyingApo(true)
+    if (!s.physicalId || applying) return
+    setApplying(true)
     try {
-      const r = await window.studio.assign(s)
-      setApo(await window.studio.apoState(s.physicalId))
-      setHint(r.ok ? '' : `Could not apply the effects: ${r.error}`)
-      flash(r.ok ? `Effects are active on "${s.physicalName}".` : (r.error ?? 'Could not apply the effects'))
+      const cur = stateRef.current
+      const latest = cur?.strips.find((x) => x.id === s.id) ?? s
+      if (cur) await window.studio.saveState(cur) // persist the latest edits before the helper reads the config
+      const r = await window.studio.assign(latest)
+      if (r.ok) {
+        setHint('')
+        flash(`Applied to "${latest.physicalName}" through Equalizer APO.`)
+      } else {
+        setHint(`Could not apply the effects: ${r.error}`)
+        flash(r.error ?? 'Could not apply the effects')
+      }
     } finally {
-      setApplyingApo(false)
+      setApplying(false)
     }
   }
 
@@ -232,9 +211,7 @@ export function App(): ReactElement {
     (selected?.physicalId
       ? devices.length > 0 && !devices.some((d) => d.id === selected.physicalId)
         ? `"${selected.physicalName}" is not connected. Its effects stay installed; plug the device in again and they come back.`
-        : apo && !apo.applied
-          ? `The effects are not loaded on "${selected.physicalName}" yet. Press "Apply to APO" to install them (administrator prompt).`
-          : `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
+        : `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
       : 'Choose a playback device or a microphone to apply the effects to.')
 
   return (
@@ -291,10 +268,9 @@ export function App(): ReactElement {
           strip={selected}
           devices={devices}
           hint={virtualHint}
-          apo={apo}
-          applyingApo={applyingApo}
-          onApplyToApo={() => selected && void applyToApo(selected)}
           openPanels={openPanels}
+          applying={applying}
+          onApply={() => selected && void applyToApo(selected)}
           onChooseDevice={(d) => selected && void chooseDevice(selected, d)}
           onSlotChange={(i, slot: Slot) => {
             if (!selected) return
@@ -314,6 +290,14 @@ export function App(): ReactElement {
 
       <footer className="statusbar">
         <span className="msg">{message || 'Click + to add a strip, then pick the device on the right.'}</span>
+        <label className="autoapply" title="Apply every strip to its device through Equalizer APO when the app starts">
+          <input
+            type="checkbox"
+            checked={state.autoApplyOnStart !== false}
+            onChange={(e) => setState((cur) => (cur ? { ...cur, autoApplyOnStart: e.target.checked } : cur))}
+          />
+          Auto-apply on start
+        </label>
         <span className={`chip${status?.message ? ' warn' : ''}`}>{status ? (status.engine === 'mock' ? 'Demo engine (no audio)' : status.message) : ''}</span>
       </footer>
 
