@@ -288,6 +288,11 @@ struct Panel
 		if (!context.listenId.empty() && lstrcmpiW(context.sourceId.c_str(), context.listenId.c_str()) == 0)
 			return;
 
+		// The panel listens to the strip's source device only. Older builds could hand the Listen output
+		// over as the source; refuse that here, so a window can never show (or loop back) the wrong signal.
+		if (!context.listenId.empty() && lstrcmpiW(context.sourceId.c_str(), context.listenId.c_str()) == 0)
+			return;
+
 		std::wstring ignored;
 		if (context.sourceId.empty() || !tap.start(context.sourceId, context.sourceIsCapture, ignored))
 			return; // no device / device busy: the panel still works, just without live audio
