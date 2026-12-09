@@ -63,44 +63,6 @@ std::wstring guidFromEndpointId(const std::wstring& endpointId)
 	return endpointId.substr(open, close - open + 1);
 }
 
-// DeviceAPOInfo addresses the device by its MMDevices registry key, which is the whole endpoint id
-// ("{0.0.0.00000000}.{guid}") - the bare {guid} only exists as a property value inside it. Handing it a bare GUID
-// made it fall back to the Capture tree, so an install went to a key Windows never loads: the effects then
-// never applied on that device (typical for a newly connected one), while the app verified its own bogus keys.
-// Accept the bare GUID from older callers and resolve it to the endpoint id it belongs to.
-std::wstring resolveEndpointId(std::wstring id)
-{
-	while (!id.empty() && (id[0] == L'"' || id[0] == L' '))
-		id.erase(0, 1);
-	while (!id.empty() && (id.back() == L'"' || id.back() == L' ' || id.back() == L'\r' || id.back() == L'\n'))
-		id.pop_back();
-	if (id.empty())
-		return id;
-
-	// already a full endpoint id ("{0.0....}.{guid}")?
-	if (id.find(L'.') != std::wstring::npos && id.find(L"{0.0.") == 0)
-		return id;
-
-	const std::wstring bare = guidFromEndpointId(id);
-	for (const wchar_t* tree : {L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
-		 L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture"})
-	{
-		try
-		{
-			for (const std::wstring& key : RegistryHelper::enumSubKeys(tree))
-			{
-				if (key.size() >= bare.size() &&
-					_wcsicmp(key.c_str() + (key.size() - bare.size()), bare.c_str()) == 0)
-					return key; // the subkey name without its parent path
-			}
-		}
-		catch (...)
-		{
-		}
-	}
-	return id;
-}
-
 ApoStatus apoStatus(const std::wstring& endpointId)
 {
 	ApoStatus st;
@@ -116,8 +78,8 @@ ApoStatus apoStatus(const std::wstring& endpointId)
 	try
 	{
 		DeviceAPOInfo info;
-		// the whole endpoint id, see resolveEndpointId()
-		st.installed = info.load(resolveEndpointId(endpointId)) && info.isInstalled() && !info.isEnhancementsDisabled();
+		// MMDevices registry keys are named by the bare {guid}, not by the whole endpoint id
+		st.installed = info.load(guidFromEndpointId(endpointId)) && info.isInstalled() && !info.isEnhancementsDisabled();
 	}
 	catch (...)
 	{
@@ -157,7 +119,7 @@ int apoHelperMain(int argc, wchar_t** argv)
 	if (argc < 4)
 		return 4;
 	const std::wstring action = argv[2];
-	const std::wstring guid = resolveEndpointId(argv[3]); // whole endpoint id, see resolveEndpointId()
+	const std::wstring guid = guidFromEndpointId(argv[3]); // registry key name, see apoStatus()
 	CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
 	try
