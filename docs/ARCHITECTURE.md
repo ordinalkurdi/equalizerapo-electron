@@ -40,6 +40,17 @@ The signal is rendered on the chosen output (never on the loopback source itself
 run on different clocks, so the read speed is nudged by up to 0.4 % (linear interpolation) to keep the latency constant.
 The same capture provides the strip's level meter, so meters only move while a strip is being listened to.
 
+## Plug-in panels
+`Engine/PluginPanel.cpp` opens the plug-in's own window in the engine process: a thread with a message loop and a
+separate `VSTPluginInstance` (the instance that processes audio lives inside Windows' audio service). The window
+* is owned by the Studio window (the app passes its native handle), so it is always above it; `bringToFront` attaches to
+  the foreground thread because a background process may not take the focus on its own,
+* is placed next to the mouse cursor and clamped to that monitor's work area,
+* receives live audio: `Engine/CaptureTap.cpp` records the strip's device (WASAPI loopback / capture) and the window's
+  timer pushes it through the plug-in (`prepareForProcessing`, `process`, output discarded) so its displays move,
+* reports parameter changes as `ChunkData "..."` once per second, keyed by the slot's id (`uid`) so swapping slots
+  while a panel is open is safe.
+
 ## UI <-> engine
 `studio/src/main/engine/NativeEngine.ts` speaks a line protocol with `eapo-engine.exe` over stdin/stdout (described at
 the top of `Engine/EngineHost.cpp`). The engine is a separate process, so a crashing plug-in can not take the UI down.

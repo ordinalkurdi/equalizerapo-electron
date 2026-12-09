@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { stripToConfig, slotLines, channelMatrix } from '../src/shared/configWriter'
 import { biquad, magnitudeDb, peqResponse, graphicResponse, logSpace } from '../src/shared/dsp'
-import { EFFECTS, GRAPHIC_FREQS, newBand, newStrip } from '../src/shared/effects'
+import { EFFECTS, GRAPHIC_FREQS, newBand, newStrip, swapSlots, withUids } from '../src/shared/effects'
 
 describe('configWriter', () => {
   it('writes preamp, filters and a disabled slot as comments', () => {
@@ -90,5 +90,44 @@ describe('channel controls', () => {
     s.delayOn = true
     s.delayMs = 0
     expect(stripToConfig(s)).not.toContain('Delay:')
+  })
+})
+
+describe('slots: drag and drop swap', () => {
+  const strip = () => {
+    const s = newStrip(0, 'a')
+    s.slots[0] = { type: 'preamp', enabled: true, uid: 'p', gain: -3 }
+    s.slots[2] = { type: 'vst', enabled: false, uid: 'v', library: 'x.vst3', extra: 'ChunkData "1"' }
+    return s
+  }
+  it('swaps two slots and they keep their uid', () => {
+    const slots = strip().slots
+    const next = swapSlots(slots, 0, 2)
+    expect(next[0]).toMatchObject({ type: 'vst', uid: 'v', enabled: false })
+    expect(next[2]).toMatchObject({ type: 'preamp', uid: 'p' })
+    expect(slots[0].uid).toBe('p') // the original is not modified
+  })
+  it('moving onto an empty slot works, bad indexes do nothing', () => {
+    const slots = strip().slots
+    const moved = swapSlots(slots, 2, 5)
+    expect(moved[5].uid).toBe('v')
+    expect(moved[2].type).toBeNull()
+    expect(swapSlots(slots, 1, 1)).toBe(slots)
+    expect(swapSlots(slots, -1, 3)).toBe(slots)
+    expect(swapSlots(slots, 0, 99)).toBe(slots)
+  })
+  it('the config follows the new order', () => {
+    const s = strip()
+    s.slots[2].enabled = true
+    expect(stripToConfig(s).indexOf('Preamp: -3')).toBeLessThan(stripToConfig(s).indexOf('VSTPlugin'))
+    s.slots = swapSlots(s.slots, 0, 2)
+    const t = stripToConfig(s)
+    // strip volume line comes first; then the plug-in line now precedes the slot preamp
+    expect(t.indexOf('VSTPlugin')).toBeLessThan(t.lastIndexOf('Preamp: -3'))
+  })
+  it('every slot gets a unique uid', () => {
+    const ids = new Set(withUids(strip().slots).map((x) => x.uid))
+    expect(ids.size).toBe(10)
+    expect(new Set(newStrip(0, 'x').slots.map((x) => x.uid)).size).toBe(10)
   })
 })

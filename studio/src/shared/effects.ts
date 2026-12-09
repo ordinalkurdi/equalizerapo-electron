@@ -24,6 +24,8 @@ export const filterHasGain = (t: FilterType): boolean => FILTER_TYPES.find((f) =
 
 export const newBand = (over: Partial<Band> = {}): Band => ({ on: true, type: 'PK', freq: 1000, gain: 0, q: 1, ...over })
 
+export const newUid = (): string => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3)
+
 export interface EffectInfo {
   type: EffectType
   label: string
@@ -31,23 +33,34 @@ export interface EffectInfo {
 }
 
 export const EFFECTS: EffectInfo[] = [
-  { type: 'preamp', label: 'Preamp', create: () => ({ type: 'preamp', enabled: true, gain: -3 }) },
+  { type: 'preamp', label: 'Preamp', create: () => ({ type: 'preamp', enabled: true, uid: newUid(), gain: -3 }) },
   {
     type: 'peq',
     label: 'Parametric EQ',
-    create: () => ({ type: 'peq', enabled: true, bands: [newBand({ freq: 100 }), newBand({ freq: 1000 }), newBand({ freq: 8000 })] })
+    create: () => ({ type: 'peq', enabled: true, uid: newUid(), bands: [newBand({ freq: 100 }), newBand({ freq: 1000 }), newBand({ freq: 8000 })] })
   },
-  { type: 'graphic', label: 'Graphic EQ (31 band)', create: () => ({ type: 'graphic', enabled: true, gains: GRAPHIC_FREQS.map(() => 0) }) },
-  { type: 'delay', label: 'Delay', create: () => ({ type: 'delay', enabled: true, value: 10, unit: 'ms' }) },
-  { type: 'convolution', label: 'Convolution (IR file)', create: () => ({ type: 'convolution', enabled: true, file: '' }) },
-  { type: 'vst', label: 'VST plugin', create: () => ({ type: 'vst', enabled: true, library: '', extra: '' }) },
-  { type: 'copy', label: 'Channel mix', create: () => ({ type: 'copy', enabled: true, expr: 'L=0.5*L+0.5*R R=0.5*L+0.5*R' }) },
-  { type: 'custom', label: 'Custom config line', create: () => ({ type: 'custom', enabled: true, line: '' }) }
+  { type: 'graphic', label: 'Graphic EQ (31 band)', create: () => ({ type: 'graphic', enabled: true, uid: newUid(), gains: GRAPHIC_FREQS.map(() => 0) }) },
+  { type: 'delay', label: 'Delay', create: () => ({ type: 'delay', enabled: true, uid: newUid(), value: 10, unit: 'ms' }) },
+  { type: 'convolution', label: 'Convolution (IR file)', create: () => ({ type: 'convolution', enabled: true, uid: newUid(), file: '' }) },
+  { type: 'vst', label: 'VST plugin', create: () => ({ type: 'vst', enabled: true, uid: newUid(), library: '', extra: '' }) },
+  { type: 'copy', label: 'Channel mix', create: () => ({ type: 'copy', enabled: true, uid: newUid(), expr: 'L=0.5*L+0.5*R R=0.5*L+0.5*R' }) },
+  { type: 'custom', label: 'Custom config line', create: () => ({ type: 'custom', enabled: true, uid: newUid(), line: '' }) }
 ]
 
 export const effectLabel = (t: EffectType | null): string => EFFECTS.find((e) => e.type === t)?.label ?? '(empty)'
 
-export const emptySlot = (): Slot => ({ type: null, enabled: true })
+export const emptySlot = (): Slot => ({ type: null, enabled: true, uid: newUid() })
+
+/** swaps two slots (a copy); the slots keep their uid, so open plug-in panels stay attached to their plug-in */
+export function swapSlots(slots: Slot[], a: number, b: number): Slot[] {
+  if (a === b || a < 0 || b < 0 || a >= slots.length || b >= slots.length) return slots
+  const next = slots.slice()
+  ;[next[a], next[b]] = [next[b], next[a]]
+  return next
+}
+
+/** gives every slot a uid (files written by older versions have none; presets must not share uids with a strip) */
+export const withUids = (slots: Slot[]): Slot[] => slots.map((s) => ({ ...s, uid: newUid() }) as Slot)
 
 export function newStrip(index: number, id: string): Strip {
   return {

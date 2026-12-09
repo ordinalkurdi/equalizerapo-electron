@@ -18,13 +18,24 @@ export interface ListenOptions {
   targetId: string
 }
 
+export interface PanelOptions {
+  stripId: string
+  slotKey: string
+  library: string
+  extra: string
+  /** native handle (decimal) of the Studio window that owns the plug-in window, so that it stays in front of it */
+  owner: string
+  sourceId: string
+  sourceIsCapture: boolean
+}
+
 /**
  * The native side (eapo-engine.exe). Events:
  *   'levels' (Record<stripId, 0..1>)  peak levels of the strips that are being listened to, ~20 Hz
  *   'lost'   (stripId)                a device of that listen stream was removed / changed
  *   'crashed'                         the engine process died
- *   'panel'  (stripId, slot, extra)   the plug-in changed a parameter in its own window
- *   'panelClosed' (stripId, slot)     the plug-in window was closed
+ *   'panel'  (stripId, slotKey, extra)  the plug-in changed a parameter in its own window
+ *   'panelClosed' (stripId, slotKey)    the plug-in window was closed
  */
 export interface Engine extends EventEmitter {
   readonly kind: 'native' | 'mock'
@@ -38,7 +49,7 @@ export interface Engine extends EventEmitter {
   listen(options: ListenOptions): Promise<void>
   unlisten(stripId: string): Promise<void>
   /** opens the window of a VST plug-in in the engine process; resolves when it is open */
-  openPanel(stripId: string, slot: number, library: string, extra: string): Promise<void>
-  closePanel(stripId: string, slot: number): Promise<void>
+  openPanel(options: PanelOptions): Promise<void>
+  closePanel(stripId: string, slotKey: string): Promise<void>
   dispose(): void
 }

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
-import { newStrip } from '../../shared/effects'
+import { newStrip, swapSlots } from '../../shared/effects'
 import { setLevels } from './levelStore'
 import { FlRightPanel } from './components/FlRightPanel'
 import { FlStrip } from './components/FlStrip'
@@ -41,22 +41,22 @@ export function App(): ReactElement {
       s.onLevels(setLevels),
       s.onStatus(setStatus),
       s.onMessage(flash),
-      s.onPanelState((id, slot, extra) =>
+      s.onPanelState((id, slotKey, extra) =>
         setState((cur) =>
           cur
             ? {
                 ...cur,
                 strips: cur.strips.map((x) =>
-                  x.id === id ? { ...x, slots: x.slots.map((sl, k) => (k === slot && sl.type === 'vst' ? { ...sl, extra } : sl)) } : x
+                  x.id === id ? { ...x, slots: x.slots.map((sl) => (sl.uid === slotKey && sl.type === 'vst' ? { ...sl, extra } : sl)) } : x
                 )
               }
             : cur
         )
       ),
-      s.onPanelClosed((id, slot) =>
+      s.onPanelClosed((id, slotKey) =>
         setOpenPanels((cur) => {
           const n = new Set(cur)
-          n.delete(`${id}:${slot}`)
+          n.delete(`${id}:${slotKey}`)
           return n
         })
       )
@@ -148,8 +148,17 @@ export function App(): ReactElement {
     const slot = s.slots[slotIndex]
     if (slot.type !== 'vst') return
     try {
-      await window.studio.openPanel(s.id, slotIndex, slot.library, slot.extra)
-      setOpenPanels((cur) => new Set(cur).add(`${s.id}:${slotIndex}`))
+      // the slot's uid (not its position) identifies the panel, so slots can be swapped while it is open;
+      // the strip's device is the audio source that makes the plug-in's meters react
+      await window.studio.openPanel({
+        stripId: s.id,
+        slotKey: slot.uid,
+        library: slot.library,
+        extra: slot.extra,
+        sourceId: s.physicalId,
+        sourceIsCapture: s.kind === 'input'
+      })
+      setOpenPanels((cur) => new Set(cur).add(`${s.id}:${slot.uid}`))
     } catch (e) {
       flash(`Plug-in panel: ${(e as Error).message}`)
     }
@@ -233,7 +242,14 @@ export function App(): ReactElement {
           hint={virtualHint}
           openPanels={openPanels}
           onChooseDevice={(d) => selected && void chooseDevice(selected, d)}
-          onSlotChange={(i, slot: Slot) => selected && patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))}
+          onSlotChange={(i, slot: Slot) => {
+            if (!selected) return
+            const old = selected.slots[i]
+            // the plug-in of this slot is gone (another effect was chosen): close its window
+            if (old.type === 'vst' && (slot.type !== 'vst' || slot.uid !== old.uid)) void window.studio.closePanel(selected.id, old.uid)
+            patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))
+          }}
+          onSwapSlots={(a, b) => selected && patchStrip(selected.id, (s) => ({ slots: swapSlots(s.slots, a, b) }))}
           onChooseListen={(d) => selected && void chooseListen(selected, d)}
           onPatch={(patch) => selected && patchStrip(selected.id, patch)}
           onOpenPanel={(i) => selected && void openPanel(selected, i)}

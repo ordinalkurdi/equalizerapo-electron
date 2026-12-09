@@ -31,6 +31,15 @@ the effects run through the Windows APO, like in the original Equalizer APO.
 * **Slots:** click the name to choose the effect, the triangle opens the built-in editor. The **round button** at the right
   of a VST slot **opens the plug-in's own panel** (a native window in the helper process); parameter changes are saved
   into the slot (`ChunkData "..."`) and therefore into the strip's config and heard immediately.
+* **Reorder slots:** drag a slot onto another one and they swap (onto an empty slot = move). Open plug-in panels and
+  editors follow their slot, because slots are identified by an id and not by their position.
+* **Plug-in panels:** the window is *owned* by the Studio window (so it always stays in front of it), opens next to the
+  mouse cursor (kept on that monitor) and is brought to the front even though it belongs to another process.
+  While a panel is open the engine records the strip's device (loopback for a playback device, the microphone itself for an
+  input) and feeds that signal through the panel's plug-in instance, so meters, analyzers and level displays inside the
+  plug-in react to the sound. The output of that instance is discarded - it is only for the display. Notes: the signal
+  is what the device carries after the APO chain (so a compressor sees already compressed sound), and the microphone
+  indicator of Windows is on while a panel for a microphone strip is open.
 * **Listen:** play the strip's processed sound on any output - for a microphone that is "listen to this device",
   for a playback device it mirrors what is played to it (loopback). Not the device itself (feedback). The strip meter moves
   while listening.

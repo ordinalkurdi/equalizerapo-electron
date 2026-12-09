@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { PhysicalDevice } from '../../shared/types'
-import type { ApoStatus, Engine, ListenOptions } from './Engine'
+import type { ApoStatus, Engine, ListenOptions, PanelOptions } from './Engine'
 
 /** Fake devices and moving meters: for developing the UI without Windows */
 export class MockEngine extends EventEmitter implements Engine {
@@ -56,14 +56,14 @@ export class MockEngine extends EventEmitter implements Engine {
     this.listening.delete(stripId)
   }
 
-  async openPanel(stripId: string, slot: number, library: string): Promise<void> {
-    if (!library.trim()) throw new Error('No plug-in file selected.')
+  async openPanel(o: PanelOptions): Promise<void> {
+    if (!o.library.trim()) throw new Error('No plug-in file selected.')
     // pretend the user tweaked a knob in the plug-in window
-    setTimeout(() => this.emit('panel', stripId, slot, `ChunkData "mock-${Date.now() % 1000}"`), 1200)
+    setTimeout(() => this.emit('panel', o.stripId, o.slotKey, `ChunkData "mock-${Date.now() % 1000}"`), 1200)
   }
 
-  async closePanel(stripId: string, slot: number): Promise<void> {
-    this.emit('panelClosed', stripId, slot)
+  async closePanel(stripId: string, slotKey: string): Promise<void> {
+    this.emit('panelClosed', stripId, slotKey)
   }
 
   dispose(): void {

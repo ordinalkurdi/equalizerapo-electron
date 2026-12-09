@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { AssignResult, EngineStatus, Strip } from '../shared/types'
-import type { Engine } from './engine/Engine'
+import type { Engine, PanelOptions } from './engine/Engine'
 import { Store } from './store'
 
 const same = (a: string, b: string): boolean => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase()
@@ -22,8 +22,8 @@ export class Controller extends EventEmitter {
     super()
     engine.on('levels', (l) => this.emit('levels', l))
     engine.on('lost', (stripId: string) => void this.restartListen(stripId))
-    engine.on('panel', (id: string, slot: number, extra: string) => this.emit('panel', id, slot, extra))
-    engine.on('panelClosed', (id: string, slot: number) => this.emit('panelClosed', id, slot))
+    engine.on('panel', (id: string, slotKey: string, extra: string) => this.emit('panel', id, slotKey, extra))
+    engine.on('panelClosed', (id: string, slotKey: string) => this.emit('panelClosed', id, slotKey))
     engine.on('crashed', () => {
       this.crashed = true
       this.emit('message', 'The audio engine stopped unexpectedly.')
@@ -114,12 +114,12 @@ export class Controller extends EventEmitter {
     }
   }
 
-  async openPanel(stripId: string, slot: number, library: string, extra: string): Promise<void> {
-    await this.engine.openPanel(stripId, slot, library, extra)
+  async openPanel(options: PanelOptions): Promise<void> {
+    await this.engine.openPanel(options)
   }
 
-  async closePanel(stripId: string, slot: number): Promise<void> {
-    await this.engine.closePanel(stripId, slot)
+  async closePanel(stripId: string, slotKey: string): Promise<void> {
+    await this.engine.closePanel(stripId, slotKey)
   }
 
   private async restartListen(stripId: string): Promise<void> {

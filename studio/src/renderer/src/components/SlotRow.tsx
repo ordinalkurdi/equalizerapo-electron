@@ -15,6 +15,13 @@ interface Props {
   onToggleOpen: () => void
   onChange: (slot: Slot) => void
   onOpenPanel: () => void
+  /** drag and drop: dropping a slot on another one swaps them */
+  dragging: boolean
+  dropTarget: boolean
+  onDragStart: () => void
+  onDragEnter: () => void
+  onDrop: () => void
+  onDragEnd: () => void
 }
 
 function summary(slot: Slot): string {
@@ -32,7 +39,7 @@ function summary(slot: Slot): string {
   }
 }
 
-export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, onOpenPanel }: Props): ReactElement {
+export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, onOpenPanel, dragging, dropTarget, onDragStart, onDragEnter, onDrop, onDragEnd }: Props): ReactElement {
   const [menu, setMenu] = useState(false)
   const empty = slot.type === null
   const isVst = slot.type === 'vst'
@@ -89,8 +96,29 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
   }
 
   return (
-    <div className={`fl-slot${empty ? ' empty' : ''}${open ? ' open' : ''}`}>
-      <div className="fl-slot-row">
+    <div
+      className={`fl-slot${empty ? ' empty' : ''}${open ? ' open' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault() // allow dropping here
+        e.dataTransfer.dropEffect = 'move'
+      }}
+      onDragEnter={onDragEnter}
+      onDrop={(e) => {
+        e.preventDefault()
+        onDrop()
+      }}
+    >
+      <div
+        className="fl-slot-row"
+        draggable
+        title={empty ? undefined : 'Drag onto another slot to swap them'}
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('text/plain', String(index))
+          onDragStart()
+        }}
+        onDragEnd={onDragEnd}
+      >
         <button className="fl-caret" disabled={empty} onClick={onToggleOpen} title={open ? 'Close editor' : 'Open editor'}>
           {open ? '▾' : '▸'}
         </button>

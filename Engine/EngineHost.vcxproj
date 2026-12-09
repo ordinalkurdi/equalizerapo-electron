@@ -288,6 +288,7 @@
     <ClCompile Include="EngineHost.cpp" />
     <ClCompile Include="ListenStream.cpp" />
     <ClCompile Include="PluginPanel.cpp" />
+    <ClCompile Include="CaptureTap.cpp" />
     <ClCompile Include="ApoSupport.cpp" />
   </ItemGroup>
   <ItemGroup>

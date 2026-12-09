@@ -1,7 +1,7 @@
 import { BrowserWindow, Menu, app, dialog, ipcMain } from 'electron'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AppState, Strip } from '../shared/types'
+import type { AppState, PanelRequest, Strip } from '../shared/types'
 import { Controller } from './controller'
 import type { Engine } from './engine/Engine'
 import { MockEngine } from './engine/MockEngine'
@@ -93,14 +93,16 @@ app.whenReady().then(async () => {
   ipcMain.handle('presets', () => store.presets())
   ipcMain.handle('preset:save', (_e, name: string, strip: Strip) => store.savePreset(name, strip))
   ipcMain.handle('preset:load', (_e, name: string) => store.loadPreset(name))
-  ipcMain.handle('panel:open', async (_e, stripId: string, slot: number, library: string, extra: string) => {
+  ipcMain.handle('panel:open', async (_e, req: PanelRequest) => {
+    // the plug-in window (a window of the engine process) is owned by this window: it stays in front of it
+    const owner = win && process.platform === 'win32' ? win.getNativeWindowHandle().readBigUInt64LE(0).toString() : ''
     try {
-      await controller.openPanel(stripId, slot, library, extra)
+      await controller.openPanel({ ...req, owner })
     } catch (e) {
       throw new Error((e as Error).message.replace(/^Error invoking remote method.*?: Error: /, ''))
     }
   })
-  ipcMain.handle('panel:close', (_e, stripId: string, slot: number) => controller.closePanel(stripId, slot))
+  ipcMain.handle('panel:close', (_e, stripId: string, slotKey: string) => controller.closePanel(stripId, slotKey))
   ipcMain.handle('window:control', (_e, action: 'minimize' | 'maximize' | 'close') => {
     if (!win) return
     if (action === 'minimize') win.minimize()
@@ -119,8 +121,8 @@ app.whenReady().then(async () => {
   controller.on('levels', (l) => send('levels', l))
   controller.on('status', (s) => send('status', s))
   controller.on('message', (m) => send('message', m))
-  controller.on('panel', (id: string, slot: number, extra: string) => send('panel:state', id, slot, extra))
-  controller.on('panelClosed', (id: string, slot: number) => send('panel:closed', id, slot))
+  controller.on('panel', (id: string, slotKey: string, extra: string) => send('panel:state', id, slotKey, extra))
+  controller.on('panelClosed', (id: string, slotKey: string) => send('panel:closed', id, slotKey))
 
   createWindow()
 
@@ -137,7 +139,7 @@ app.on('window-all-closed', () => {
 })
 
 // ---- demo content (--demo) ---------------------------------------------------------------------------
-import { EFFECTS, GRAPHIC_FREQS, newBand, newStrip } from '../shared/effects'
+import { EFFECTS, GRAPHIC_FREQS, newBand, newStrip, newUid } from '../shared/effects'
 
 function demoState(): AppState {
   const mk = (i: number, id: string, kind: Strip['kind'], dev: string, name: string): Strip => {
@@ -153,6 +155,7 @@ function demoState(): AppState {
   a.slots[0] = {
     type: 'peq',
     enabled: true,
+    uid: newUid(),
     bands: [
       newBand({ type: 'LS', freq: 90, gain: 4, q: 0.7 }),
       newBand({ freq: 400, gain: -2.5, q: 1.4 }),
@@ -161,13 +164,13 @@ function demoState(): AppState {
       newBand({ type: 'HP', freq: 30, q: 0.7 })
     ]
   }
-  a.slots[1] = { type: 'vst', enabled: true, library: 'C:\\Program Files\\Common Files\\VST3\\Compressor.vst3', extra: '' }
-  a.slots[2] = { type: 'delay', enabled: false, value: 10, unit: 'ms' }
+  a.slots[1] = { type: 'vst', enabled: true, uid: newUid(), library: 'C:\\Program Files\\Common Files\\VST3\\Compressor.vst3', extra: '' }
+  a.slots[2] = { type: 'delay', enabled: false, uid: newUid(), value: 10, unit: 'ms' }
   const b = mk(1, 'demo-b', 'output', 'out-headphones', 'Headphones (USB DAC)')
   b.slots[0] = { ...EFFECTS[2].create(), gains: GRAPHIC_FREQS.map((f) => (f < 100 ? 4 : f > 8000 ? 3 : -1)) } as any
   const c = mk(2, 'demo-c', 'input', 'in-mic', 'Microphone (Realtek Audio)')
   c.volumeDb = 4.5
-  c.slots[0] = { type: 'preamp', enabled: true, gain: -3 }
+  c.slots[0] = { type: 'preamp', enabled: true, uid: newUid(), gain: -3 }
   const d = newStrip(3, 'demo-d')
   return { strips: [a, b, c, d], selected: 'demo-a' }
 }

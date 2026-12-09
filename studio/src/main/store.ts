@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import { dirname, join } from 'node:path'
 import type { AppState, Strip } from '../shared/types'
 import { SLOT_COUNT } from '../shared/types'
-import { emptySlot, newStrip } from '../shared/effects'
+import { emptySlot, newStrip, newUid, withUids } from '../shared/effects'
 import { stripToConfig } from '../shared/configWriter'
 
 const safeName = (n: string): string => n.replace(/[\\/:*?"<>|]/g, '').trim()
@@ -61,7 +61,10 @@ export class Store {
         return {
           ...base,
           ...st,
-          slots: Array.from({ length: SLOT_COUNT }, (_, i) => st.slots?.[i] ?? emptySlot())
+          slots: Array.from({ length: SLOT_COUNT }, (_, i) => {
+            const sl = st.slots?.[i]
+            return sl ? { ...sl, uid: sl.uid || newUid() } : emptySlot()
+          })
         }
       })
       return { strips, selected: strips.some((x) => x.id === s.selected) ? s.selected : (strips[0]?.id ?? '') }
@@ -93,7 +96,7 @@ export class Store {
   loadPreset(name: string): Pick<Strip, 'slots' | 'volumeDb'> | null {
     try {
       const p = JSON.parse(readFileSync(join(this.dir, 'presets', safeName(name) + '.json'), 'utf8'))
-      return { volumeDb: Number(p.volumeDb) || 0, slots: Array.from({ length: SLOT_COUNT }, (_, i) => p.slots?.[i] ?? emptySlot()) }
+      return { volumeDb: Number(p.volumeDb) || 0, slots: withUids(Array.from({ length: SLOT_COUNT }, (_, i) => p.slots?.[i] ?? emptySlot())) }
     } catch {
       return null
     }

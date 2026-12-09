@@ -16,6 +16,7 @@ interface Props {
   onChooseListen: (device: PhysicalDevice | null) => void
   onPatch: (patch: Partial<Strip>) => void
   onOpenPanel: (index: number) => void
+  onSwapSlots: (a: number, b: number) => void
 }
 
 export function FlRightPanel(p: Props): ReactElement {
@@ -23,6 +24,8 @@ export function FlRightPanel(p: Props): ReactElement {
   const [open, setOpen] = useState<number | null>(null)
   const [showConfig, setShowConfig] = useState(false)
   const [delayOpen, setDelayOpen] = useState(false)
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dragOver, setDragOver] = useState<number | null>(null)
   useEffect(() => {
     setOpen(null)
     setDelayOpen(false)
@@ -96,11 +99,27 @@ export function FlRightPanel(p: Props): ReactElement {
       <div className="fl-slots">
         {strip?.slots.map((slot, i) => (
           <SlotRow
-            key={i}
+            key={slot.uid}
             index={i}
             slot={slot}
             open={open === i}
-            panelOpen={p.openPanels.has(`${strip.id}:${i}`)}
+            panelOpen={p.openPanels.has(`${strip.id}:${slot.uid}`)}
+            dragging={dragFrom === i}
+            dropTarget={dragFrom !== null && dragOver === i && dragFrom !== i}
+            onDragStart={() => setDragFrom(i)}
+            onDragEnter={() => setDragOver(i)}
+            onDragEnd={() => {
+              setDragFrom(null)
+              setDragOver(null)
+            }}
+            onDrop={() => {
+              if (dragFrom !== null && dragFrom !== i) {
+                p.onSwapSlots(dragFrom, i)
+                setOpen(open === dragFrom ? i : open === i ? dragFrom : open) // the open editor follows its slot
+              }
+              setDragFrom(null)
+              setDragOver(null)
+            }}
             onToggleOpen={() => setOpen(open === i ? null : i)}
             onChange={(s) => p.onSlotChange(i, s)}
             onOpenPanel={() => p.onOpenPanel(i)}

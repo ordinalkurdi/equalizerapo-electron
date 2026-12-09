@@ -5,8 +5,8 @@
 //   response  {"id":<id>,"ok":true,...}   or   {"id":<id>,"ok":false,"error":"..."}
 //   events    {"event":"levels","v":{"<stripId>":0.42,...}}   every 50 ms while something is being listened to
 //             {"event":"lost","stripId":"..."}                 a device of that listen stream was removed / changed
-//             {"event":"panel","stripId":"..","slot":N,"extra":"ChunkData \"..\""}   plug-in parameters changed in its window
-//             {"event":"panelClosed","stripId":"..","slot":N}
+//             {"event":"panel","stripId":"..","slot":"<slotKey>","extra":"ChunkData \"..\""}   plug-in parameters changed in its window
+//             {"event":"panelClosed","stripId":"..","slot":"<slotKey>"}
 //
 // Commands
 //   devices                                   playback + recording endpoints
@@ -16,8 +16,11 @@
 //   listen <stripId> <sourceId> <sourceIsCapture 0|1> <targetId> [<latencyMs>]
 //                                             play the (APO processed) signal of a device on another output
 //   unlisten <stripId>
-//   panel <stripId> <slot> <library> <extra>  open the window of a VST plug-in (extra = options after Library "...")
-//   closepanel <stripId> <slot>
+//   panel <stripId> <slotKey> <library> <extra> <ownerHwnd> <sourceId> <sourceIsCapture 0|1>
+//                                             open the window of a VST plug-in (extra = options after Library "...").
+//                                             It is owned by ownerHwnd, opens at the mouse cursor and gets the live audio of
+//                                             sourceId, so the plug-in's meters react.
+//   closepanel <stripId> <slotKey>
 //   quit
 #include "stdafx.h"
 #include <atomic>
@@ -256,15 +259,21 @@ void handle(const std::vector<std::string>& p)
 	}
 	else if (cmd == "panel" && p.size() >= 5)
 	{
+		eapo::PanelContext ctx;
+		if (p.size() >= 7 && !p[6].empty())
+			ctx.owner = (HWND)(UINT_PTR)_strtoui64(p[6].c_str(), NULL, 10);
+		if (p.size() >= 8)
+			ctx.sourceId = fromUtf8(p[7]);
+		ctx.sourceIsCapture = p.size() >= 9 && p[8] == "1";
 		std::wstring error;
-		if (panels->open(p[2], atoi(p[3].c_str()), fromUtf8(p[4]), p.size() >= 6 ? fromUtf8(p[5]) : L"", error))
+		if (panels->open(p[2], p[3], fromUtf8(p[4]), p.size() >= 6 ? fromUtf8(p[5]) : L"", ctx, error))
 			reply(id, true, "");
 		else
 			fail(id, toUtf8(error));
 	}
 	else if (cmd == "closepanel" && p.size() >= 4)
 	{
-		panels->close(p[2], atoi(p[3].c_str()));
+		panels->close(p[2], p[3]);
 		reply(id, true, "");
 	}
 	else if (cmd == "quit")
@@ -286,11 +295,11 @@ int wmain(int argc, wchar_t** argv)
 	_setmode(_fileno(stdout), _O_BINARY); // no CRLF translation: the protocol is LF terminated
 
 	panels.reset(new eapo::PluginPanels(
-		[](const std::string& stripId, int slot, const std::wstring& extra) {
-			emit("{\"event\":\"panel\",\"stripId\":" + jsonString(stripId) + ",\"slot\":" + std::to_string(slot) + ",\"extra\":" + jsonString(toUtf8(extra)) + "}");
+		[](const std::string& stripId, const std::string& slotKey, const std::wstring& extra) {
+			emit("{\"event\":\"panel\",\"stripId\":" + jsonString(stripId) + ",\"slot\":" + jsonString(slotKey) + ",\"extra\":" + jsonString(toUtf8(extra)) + "}");
 		},
-		[](const std::string& stripId, int slot) {
-			emit("{\"event\":\"panelClosed\",\"stripId\":" + jsonString(stripId) + ",\"slot\":" + std::to_string(slot) + "}");
+		[](const std::string& stripId, const std::string& slotKey) {
+			emit("{\"event\":\"panelClosed\",\"stripId\":" + jsonString(stripId) + ",\"slot\":" + jsonString(slotKey) + "}");
 		}));
 
 	std::thread levels(levelLoop);

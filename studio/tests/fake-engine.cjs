@@ -17,10 +17,11 @@ rl.on('line', (line) => {
     if (a[0] === 'lost-me') out({ event: 'lost', stripId: a[0] })
   } else if (cmd === 'unlisten') out({ id: n, ok: true })
   else if (cmd === 'panel') {
+    // panel <stripId> <slotKey> <library> <extra> <owner> <sourceId> <sourceIsCapture>
     if (!a[2]) return out({ id: n, ok: false, error: 'No plug-in file selected.' })
     out({ id: n, ok: true })
-    out({ event: 'panel', stripId: a[0], slot: Number(a[1]), extra: 'ChunkData "abc"' })
-    out({ event: 'panelClosed', stripId: a[0], slot: Number(a[1]) })
+    out({ event: 'panel', stripId: a[0], slot: a[1], extra: `ChunkData "abc" owner=${a[4]} source=${a[5]} capture=${a[6]}` })
+    out({ event: 'panelClosed', stripId: a[0], slot: a[1] })
   } else if (cmd === 'closepanel') out({ id: n, ok: true })
   else if (cmd === 'quit') process.exit(0)
   else out({ id: n, ok: false, error: 'unknown command: ' + cmd })

@@ -11,6 +11,7 @@
 #include <vector>
 #include "helpers/VSTPluginLibrary.h"
 #include "helpers/VSTPluginInstance.h"
+#include "CaptureTap.h"
 #include "PluginPanel.h"
 
 namespace eapo
@@ -134,6 +135,77 @@ namespace
 		}
 	}
 
+	bool safePrepare(VSTPluginInstance* effect, float rate, int block)
+	{
+		__try
+		{
+			effect->prepareForProcessing(rate, block);
+			effect->startProcessing();
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+
+	bool safeProcess(VSTPluginInstance* effect, float** in, float** out, int frames)
+	{
+		__try
+		{
+			effect->process(in, out, frames);
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+
+	void safeStopProcessing(VSTPluginInstance* effect)
+	{
+		__try
+		{
+			effect->stopProcessing();
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+		}
+	}
+
+	// Brings a window of this (background) process in front of the foreground app. SetForegroundWindow alone is
+	// refused for a process that did not receive the last input, so attach to the foreground thread for a moment.
+	void bringToFront(HWND wnd)
+	{
+		HWND fg = GetForegroundWindow();
+		DWORD fgThread = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+		DWORD me = GetCurrentThreadId();
+		bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, TRUE);
+		if (IsIconic(wnd))
+			ShowWindow(wnd, SW_RESTORE);
+		SetWindowPos(wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+		SetWindowPos(wnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+		BringWindowToTop(wnd);
+		SetForegroundWindow(wnd);
+		if (attached)
+			AttachThreadInput(me, fgThread, FALSE);
+	}
+
+	// keeps the whole window on the monitor that contains `anchor`
+	void clampToMonitor(HWND wnd, POINT anchor, bool moveToAnchor)
+	{
+		RECT r;
+		GetWindowRect(wnd, &r);
+		int w = r.right - r.left, h = r.bottom - r.top;
+		MONITORINFO mi = {sizeof(mi)};
+		GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &mi);
+		int x = moveToAnchor ? anchor.x + 16 : r.left;
+		int y = moveToAnchor ? anchor.y + 16 : r.top;
+		x = (std::max)((int)mi.rcWork.left, (std::min)(x, (int)mi.rcWork.right - w));
+		y = (std::max)((int)mi.rcWork.top, (std::min)(y, (int)mi.rcWork.bottom - h));
+		SetWindowPos(wnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+
 	void safeDispatch(const MSG* msg)
 	{
 		__try
@@ -161,9 +233,11 @@ namespace
 struct Panel
 {
 	std::string stripId;
-	int slot = 0;
+	std::string slotKey;
 	std::wstring libraryPath;
 	PluginState initial;
+	PanelContext context;
+	POINT cursor = {0, 0}; // where the user clicked: the window opens next to it
 
 	PluginPanels::StateFn onState;
 	PluginPanels::ClosedFn onClosed;
@@ -174,7 +248,17 @@ struct Panel
 
 	std::unique_ptr<VSTPluginInstance> effect;
 	PluginState last;
-	int ticks = 0;
+	ULONGLONG lastStatePoll = 0;
+
+	// live audio for the plug-in
+	static constexpr int kBlock = 1024;
+	CaptureTap tap;
+	bool feeding = false;
+	double carry = 0.0;
+	LARGE_INTEGER lastTick = {};
+	std::vector<float> interleaved;
+	std::vector<std::vector<float>> inBuf, outBuf;
+	std::vector<float*> inPtr, outPtr;
 
 	void resizeClient(int w, int h)
 	{
@@ -184,6 +268,68 @@ struct Panel
 		RECT r = {0, 0, w, h};
 		AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(wnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(wnd, GWL_EXSTYLE));
 		SetWindowPos(wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+		clampToMonitor(wnd, cursor, false); // a plug-in that grows must not leave the screen
+	}
+
+	void setupFeeding()
+	{
+		std::wstring ignored;
+		if (context.sourceId.empty() || !tap.start(context.sourceId, context.sourceIsCapture, ignored))
+			return; // no device / device busy: the panel still works, just without live audio
+		int in = (std::max)(1, effect->numInputs()), out = (std::max)(1, effect->numOutputs());
+		inBuf.assign(in, std::vector<float>(kBlock, 0.0f));
+		outBuf.assign(out, std::vector<float>(kBlock, 0.0f));
+		for (auto& b : inBuf) inPtr.push_back(b.data());
+		for (auto& b : outBuf) outPtr.push_back(b.data());
+		interleaved.assign((size_t)kBlock * (std::max)(1u, tap.channels()), 0.0f);
+		if (!safePrepare(effect.get(), (float)tap.sampleRate(), kBlock))
+		{
+			tap.stop();
+			return;
+		}
+		QueryPerformanceCounter(&lastTick);
+		feeding = true;
+	}
+
+	// Called from the window thread (timer): pushes the audio that arrived since the last call through the plug-in.
+	// The output is discarded: this instance only exists so that the plug-in's own meters and displays move.
+	void feed()
+	{
+		if (!feeding)
+			return;
+		LARGE_INTEGER now, freq;
+		QueryPerformanceCounter(&now);
+		QueryPerformanceFrequency(&freq);
+		double dt = (double)(now.QuadPart - lastTick.QuadPart) / (double)freq.QuadPart;
+		lastTick = now;
+		carry += (std::min)(dt, 0.2) * tap.sampleRate();
+		size_t want = (size_t)carry;
+		carry -= (double)want;
+
+		size_t avail = tap.available();
+		if (avail > want + tap.sampleRate() / 5) // far behind: skip to keep the displays in sync with the sound
+			tap.skip(avail - want);
+
+		const unsigned srcCh = (std::max)(1u, tap.channels());
+		while (want > 0)
+		{
+			size_t n = (std::min)(want, (size_t)kBlock);
+			size_t got = tap.read(interleaved.data(), n);
+			if (got < n) // nothing playing: silence, so the plug-in's meters fall back
+				std::fill(interleaved.begin() + got * srcCh, interleaved.begin() + n * srcCh, 0.0f);
+			for (size_t c = 0; c < inBuf.size(); c++)
+			{
+				size_t sc = (std::min)(c, (size_t)srcCh - 1);
+				for (size_t i = 0; i < n; i++)
+					inBuf[c][i] = interleaved[i * srcCh + sc];
+			}
+			if (!safeProcess(effect.get(), inPtr.data(), outPtr.data(), (int)n))
+			{
+				feeding = false; // the plug-in crashed while processing: stop feeding it
+				return;
+			}
+			want -= n;
+		}
 	}
 
 	void poll()
@@ -191,8 +337,11 @@ struct Panel
 		if (!effect)
 			return;
 		safeIdle(effect.get());
-		if (++ticks % 33 != 0) // about once per second
+		feed();
+		ULONGLONG tickNow = GetTickCount64();
+		if (tickNow - lastStatePoll < 1000) // read the plug-in's state about once per second
 			return;
+		lastStatePoll = tickNow;
 		PluginState now;
 		now.liveMonitor = initial.liveMonitor;
 		if (!safeRead(effect.get(), now.chunk, now.params))
@@ -201,7 +350,7 @@ struct Panel
 		{
 			last = now;
 			if (onState)
-				onState(stripId, slot, buildExtra(now));
+				onState(stripId, slotKey, buildExtra(now));
 		}
 	}
 
@@ -264,9 +413,11 @@ struct Panel
 		}
 		effect->writeToEffect(initial.chunk, initial.params);
 		last = initial;
+		setupFeeding(); // processing has to be prepared before the plug-in creates its window
 
 		DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-		HWND wnd = CreateWindowExW(0, kClassName, effect->getName().c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 320, 120, NULL, NULL, GetModuleHandleW(NULL), this);
+		HWND owner = (context.owner && IsWindow(context.owner)) ? context.owner : NULL; // owned windows stay in front of their owner
+		HWND wnd = CreateWindowExW(0, kClassName, effect->getName().c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 320, 120, owner, NULL, GetModuleHandleW(NULL), this);
 		if (!wnd)
 		{
 			effect.reset();
@@ -282,9 +433,10 @@ struct Panel
 		resizeClient(w, h);
 		effect->setSizeWindowFunc([this](int cw, int ch) { resizeClient(cw, ch); });
 
+		clampToMonitor(wnd, cursor, true); // next to the mouse cursor
 		ShowWindow(wnd, SW_SHOWNORMAL);
-		SetForegroundWindow(wnd);
-		SetTimer(wnd, 1, 30, NULL);
+		bringToFront(wnd);
+		SetTimer(wnd, 1, 15, NULL);
 		ready->set_value(L"");
 
 		MSG msg;
@@ -298,9 +450,13 @@ struct Panel
 		PluginState now;
 		now.liveMonitor = initial.liveMonitor;
 		if (effect && safeRead(effect.get(), now.chunk, now.params) && (now.chunk != last.chunk || now.params != last.params) && onState)
-			onState(stripId, slot, buildExtra(now));
+			onState(stripId, slotKey, buildExtra(now));
 		if (effect)
 		{
+			feeding = false;
+			tap.stop();
+			if (inBuf.size())
+				safeStopProcessing(effect.get());
 			effect->stopEditing();
 			effect->setSizeWindowFunc(nullptr);
 			effect.reset();
@@ -309,7 +465,7 @@ struct Panel
 		OleUninitialize();
 		done = true;
 		if (onClosed)
-			onClosed(stripId, slot);
+			onClosed(stripId, slotKey);
 	}
 };
 
@@ -318,7 +474,7 @@ struct PluginPanels::Impl
 	StateFn onState;
 	ClosedFn onClosed;
 	std::mutex mutex;
-	std::map<std::pair<std::string, int>, std::shared_ptr<Panel>> panels;
+	std::map<std::pair<std::string, std::string>, std::shared_ptr<Panel>> panels;
 };
 
 PluginPanels::PluginPanels(StateFn onState, ClosedFn onClosed) : impl(new Impl)
@@ -332,7 +488,8 @@ PluginPanels::~PluginPanels()
 	closeAll();
 }
 
-bool PluginPanels::open(const std::string& stripId, int slot, const std::wstring& library, const std::wstring& extra, std::wstring& error)
+bool PluginPanels::open(const std::string& stripId, const std::string& slotKey, const std::wstring& library, const std::wstring& extra,
+	const PanelContext& context, std::wstring& error)
 {
 	if (library.empty())
 	{
@@ -343,7 +500,7 @@ bool PluginPanels::open(const std::string& stripId, int slot, const std::wstring
 	std::shared_ptr<Panel> panel;
 	{
 		std::lock_guard<std::mutex> lock(impl->mutex);
-		auto key = std::make_pair(stripId, slot);
+		auto key = std::make_pair(stripId, slotKey);
 		auto it = impl->panels.find(key);
 		if (it != impl->panels.end())
 		{
@@ -351,10 +508,7 @@ bool PluginPanels::open(const std::string& stripId, int slot, const std::wstring
 			{
 				HWND h = it->second->hwnd.load();
 				if (h)
-				{
-					ShowWindow(h, SW_RESTORE);
-					SetForegroundWindow(h);
-				}
+					bringToFront(h);
 				return true; // already open: just bring it to the front
 			}
 			if (it->second->thread.joinable())
@@ -363,7 +517,9 @@ bool PluginPanels::open(const std::string& stripId, int slot, const std::wstring
 		}
 		panel = std::make_shared<Panel>();
 		panel->stripId = stripId;
-		panel->slot = slot;
+		panel->slotKey = slotKey;
+		panel->context = context;
+		GetCursorPos(&panel->cursor);
 		panel->libraryPath = library;
 		panel->initial = parseExtra(extra);
 		panel->onState = impl->onState;
@@ -378,12 +534,12 @@ bool PluginPanels::open(const std::string& stripId, int slot, const std::wstring
 	return error.empty();
 }
 
-void PluginPanels::close(const std::string& stripId, int slot)
+void PluginPanels::close(const std::string& stripId, const std::string& slotKey)
 {
 	std::shared_ptr<Panel> panel;
 	{
 		std::lock_guard<std::mutex> lock(impl->mutex);
-		auto it = impl->panels.find(std::make_pair(stripId, slot));
+		auto it = impl->panels.find(std::make_pair(stripId, slotKey));
 		if (it == impl->panels.end())
 			return;
 		panel = it->second;

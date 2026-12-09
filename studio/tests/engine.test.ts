@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -61,11 +61,12 @@ describe('NativeEngine (line protocol)', () => {
     try {
       const state = new Promise<unknown[]>((res) => e.once('panel', (...a) => res(a)))
       const closed = new Promise<unknown[]>((res) => e.once('panelClosed', (...a) => res(a)))
-      await e.openPanel('s1', 2, 'C:\\VST3\\Comp.vst3', '')
-      expect(await state).toEqual(['s1', 2, 'ChunkData "abc"'])
-      expect(await closed).toEqual(['s1', 2])
-      await expect(e.openPanel('s1', 0, '', '')).rejects.toThrow('No plug-in file selected')
-      await e.closePanel('s1', 2)
+      await e.openPanel({ stripId: 's1', slotKey: 'u42', library: 'C:\\VST3\\Comp.vst3', extra: '', owner: '1234', sourceId: 'o1', sourceIsCapture: false })
+      // the slot is identified by its uid, the owner window and the audio source are passed to the engine
+      expect(await state).toEqual(['s1', 'u42', 'ChunkData "abc" owner=1234 source=o1 capture=0'])
+      expect(await closed).toEqual(['s1', 'u42'])
+      await expect(e.openPanel({ stripId: 's1', slotKey: 'u1', library: '', extra: '', owner: '', sourceId: '', sourceIsCapture: false })).rejects.toThrow('No plug-in file selected')
+      await e.closePanel('s1', 'u42')
     } finally {
       e.dispose()
     }
@@ -164,18 +165,36 @@ describe('Controller: listen', () => {
   it('plug-in panel events are passed on', async () => {
     const c = new Controller(new MockEngine(), tmp())
     const got = new Promise<unknown[]>((res) => c.once('panel', (...a) => res(a)))
-    await c.openPanel('s1', 1, 'x.vst3', '')
-    expect(await got).toEqual(['s1', 1, expect.stringContaining('ChunkData')])
-    await expect(c.openPanel('s1', 1, '  ', '')).rejects.toThrow()
+    const req = { stripId: 's1', slotKey: 'u7', library: 'x.vst3', extra: '', owner: '', sourceId: 'in-mic', sourceIsCapture: true }
+    await c.openPanel(req)
+    expect(await got).toEqual(['s1', 'u7', expect.stringContaining('ChunkData')])
+    await expect(c.openPanel({ ...req, library: '  ' })).rejects.toThrow()
     c.dispose()
   })
 })
 
 describe('Store', () => {
+  it('files from older versions get slot uids, and presets get fresh ones', () => {
+    const store = tmp()
+    const s = strip('a')
+    store.save({ strips: [s], selected: 'a' })
+    const file = join(store.dir, 'studio.json')
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    for (const sl of raw.strips[0].slots) delete sl.uid // as written by an older version
+    writeFileSync(file, JSON.stringify(raw))
+    const uids = store.load().strips[0].slots.map((x) => x.uid)
+    expect(uids.every(Boolean)).toBe(true)
+    expect(new Set(uids).size).toBe(10)
+
+    s.slots[0] = { type: 'delay', enabled: true, uid: 'keep-me', value: 5, unit: 'ms' }
+    store.savePreset('P', s)
+    expect(store.loadPreset('P')?.slots[0].uid).not.toBe('keep-me') // a preset must not share uids with a strip
+  })
+
   it('round-trips state and presets, and fills fields that older files do not have', () => {
     const store = tmp()
     const s = strip('a')
-    s.slots[0] = { type: 'delay', enabled: true, value: 5, unit: 'ms' }
+    s.slots[0] = { type: 'delay', enabled: true, uid: 'd1', value: 5, unit: 'ms' }
     store.save({ strips: [s], selected: 'a' })
     const back = store.load()
     expect(back.strips[0].slots[0]).toEqual(s.slots[0])
@@ -183,7 +202,7 @@ describe('Store', () => {
     expect(back.strips[0].listenId).toBe('')
     expect(store.savePreset('Bass: boost*', s)).toBe(true) // forbidden characters are removed
     expect(store.presets()).toEqual(['Bass boost'])
-    expect(store.loadPreset('Bass boost')?.slots[0]).toEqual(s.slots[0])
+    expect(store.loadPreset('Bass boost')?.slots[0]).toMatchObject({ type: 'delay', enabled: true, value: 5, unit: 'ms' }) // (with a fresh uid)
     expect(store.loadPreset('nope')).toBeNull()
   })
 })

@@ -2,7 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
 import type { PhysicalDevice } from '../../shared/types'
-import type { ApoStatus, Engine, ListenOptions } from './Engine'
+import type { ApoStatus, Engine, ListenOptions, PanelOptions } from './Engine'
 
 interface Pending {
   resolve: (v: any) => void
@@ -57,8 +57,8 @@ export class NativeEngine extends EventEmitter implements Engine {
       msg.ok === false ? p.reject(new Error(msg.error ?? 'engine error')) : p.resolve(msg)
     } else if (msg.event === 'levels') this.emit('levels', msg.v ?? {})
     else if (msg.event === 'lost') this.emit('lost', String(msg.stripId))
-    else if (msg.event === 'panel') this.emit('panel', String(msg.stripId), Number(msg.slot), String(msg.extra ?? ''))
-    else if (msg.event === 'panelClosed') this.emit('panelClosed', String(msg.stripId), Number(msg.slot))
+    else if (msg.event === 'panel') this.emit('panel', String(msg.stripId), String(msg.slot), String(msg.extra ?? ''))
+    else if (msg.event === 'panelClosed') this.emit('panelClosed', String(msg.stripId), String(msg.slot))
   }
 
   private request(cmd: string, ...args: string[]): Promise<any> {
@@ -99,12 +99,12 @@ export class NativeEngine extends EventEmitter implements Engine {
     await this.request('apouninstall', endpointId)
   }
 
-  async openPanel(stripId: string, slot: number, library: string, extra: string): Promise<void> {
-    await this.request('panel', stripId, String(slot), library, extra)
+  async openPanel(o: PanelOptions): Promise<void> {
+    await this.request('panel', o.stripId, o.slotKey, o.library, o.extra, o.owner, o.sourceId, o.sourceIsCapture ? '1' : '0')
   }
 
-  async closePanel(stripId: string, slot: number): Promise<void> {
-    await this.request('closepanel', stripId, String(slot))
+  async closePanel(stripId: string, slotKey: string): Promise<void> {
+    await this.request('closepanel', stripId, slotKey)
   }
 
   dispose(): void {

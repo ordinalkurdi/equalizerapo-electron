@@ -139,6 +139,9 @@ button { font: inherit; color: inherit; }
 .fl-slot-led:disabled { cursor: default; opacity: 0.6; }
 .fl-slot-editor { padding: 6px 8px 8px; background: #3a4146; border-top: 1px solid var(--slot-sep); }
 .fl-slot.open .fl-slot-row { background: #4a5259; }
+.fl-slot-row[draggable='true'] { cursor: grab; }
+.fl-slot.dragging { opacity: 0.4; }
+.fl-slot.drop-target .fl-slot-row { box-shadow: inset 0 2px 0 var(--led), inset 0 -2px 0 var(--led); background: #55603f; }
 
 .menu { position: absolute; left: 18px; top: 20px; z-index: 30; min-width: 190px; background: #2b3034; border: 1px solid #12161a; box-shadow: 0 4px 14px #0008; padding: 2px 0; }
 .menu-item { padding: 4px 12px; cursor: pointer; color: #dfe5e9; }

@@ -13,7 +13,8 @@ export interface Band {
 
 export type EffectType = 'preamp' | 'peq' | 'graphic' | 'delay' | 'convolution' | 'vst' | 'copy' | 'custom'
 
-export type Slot = { enabled: boolean } & (
+/** `uid` identifies a slot independent of its position: slots can be swapped while a plug-in panel is open */
+export type Slot = { enabled: boolean; uid: string } & (
   | { type: null }
   | { type: 'preamp'; gain: number }
   | { type: 'peq'; bands: Band[] }
@@ -64,6 +65,17 @@ export interface AssignResult {
   error?: string
 }
 
+/** what the renderer sends to open a plug-in panel */
+export interface PanelRequest {
+  stripId: string
+  slotKey: string // Slot.uid
+  library: string
+  extra: string
+  /** the strip's device: its live audio is fed into the plug-in, so the panel's meters react */
+  sourceId: string
+  sourceIsCapture: boolean
+}
+
 export interface AppState {
   strips: Strip[]
   selected: string // strip id or ''
@@ -84,16 +96,16 @@ export interface StudioApi {
   savePreset(name: string, strip: Strip): Promise<boolean>
   loadPreset(name: string): Promise<Pick<Strip, 'slots' | 'volumeDb'> | null>
   pickFile(kind: 'ir' | 'vst'): Promise<string | null>
-  /** open the plug-in's own window (VST2 / VST3). Rejects with a readable error. */
-  openPanel(stripId: string, slot: number, library: string, extra: string): Promise<void>
-  closePanel(stripId: string, slot: number): Promise<void>
+  /** open the plug-in's own window (VST2 / VST3) next to the mouse cursor. Rejects with a readable error. */
+  openPanel(request: PanelRequest): Promise<void>
+  closePanel(stripId: string, slotKey: string): Promise<void>
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   onLevels(cb: (levels: Record<string, number>) => void): () => void
   onStatus(cb: (status: EngineStatus) => void): () => void
   onMessage(cb: (text: string) => void): () => void
   /** the plug-in changed a parameter in its panel: new options string for the slot (ChunkData ...) */
-  onPanelState(cb: (stripId: string, slot: number, extra: string) => void): () => void
-  onPanelClosed(cb: (stripId: string, slot: number) => void): () => void
+  onPanelState(cb: (stripId: string, slotKey: string, extra: string) => void): () => void
+  onPanelClosed(cb: (stripId: string, slotKey: string) => void): () => void
 }
 
 declare global {
