@@ -26,6 +26,7 @@ const api: StudioApi = {
   onLevels: (cb) => on('levels', cb),
   onStatus: (cb) => on('status', cb),
   onMessage: (cb) => on('message', cb),
+  onDevices: (cb) => on('devices', cb),
   onPanelState: (cb) => on('panel:state', cb),
   onPanelClosed: (cb) => on('panel:closed', cb)
 }

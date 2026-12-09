@@ -44,6 +44,7 @@ export function App(): ReactElement {
       s.onLevels(setLevels),
       s.onStatus(setStatus),
       s.onMessage(flash),
+      s.onDevices(setDevices),
       s.onPanelState((id, slotKey, extra) =>
         setState((cur) =>
           cur
@@ -186,7 +187,9 @@ export function App(): ReactElement {
   const virtualHint =
     hint ||
     (selected?.physicalId
-      ? `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
+      ? devices.length > 0 && !devices.some((d) => d.id === selected.physicalId)
+        ? `"${selected.physicalName}" is not connected. Its effects stay installed; plug the device in again and they come back.`
+        : `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
       : 'Choose a playback device or a microphone to apply the effects to.')
 
   return (

@@ -67,6 +67,10 @@ export function FlRightPanel(p: Props): ReactElement {
             title="Choose the device the effects are applied to (a playback device or a microphone)"
           >
             <option value="">(none)</option>
+            {strip?.physicalId && p.devices.length > 0 && !p.devices.some((d) => d.id === strip.physicalId) && (
+              // the strip's device is unplugged: keep showing it instead of falling back to "(none)"
+              <option value={strip.physicalId}>{strip.physicalName || 'Device'} (not connected)</option>
+            )}
             <optgroup label="Playback devices">
               {outputs.map((d) => (
                 <option key={d.id} value={d.id}>

@@ -121,6 +121,8 @@ export interface StudioApi {
   onLevels(cb: (levels: Record<string, number>) => void): () => void
   onStatus(cb: (status: EngineStatus) => void): () => void
   onMessage(cb: (text: string) => void): () => void
+  /** a device was plugged in / removed: the list from devices() changed */
+  onDevices(cb: (devices: PhysicalDevice[]) => void): () => void
   /** the plug-in changed a parameter in its panel: new options string for the slot (ChunkData ...) */
   onPanelState(cb: (stripId: string, slotKey: string, extra: string) => void): () => void
   onPanelClosed(cb: (stripId: string, slotKey: string) => void): () => void
