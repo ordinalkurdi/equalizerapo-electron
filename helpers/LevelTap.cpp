@@ -410,8 +410,14 @@ namespace LevelTap
 		uint64_t now = GetTickCount64();
 		if (beat != lastHeartbeat[slotIndex])
 		{
+			// The first value only tells us where the writer currently is. A slot can stay in shared memory
+			// after its stream was stopped (the old heartbeat is still there), so do not call it live until we
+			// have seen the heartbeat actually move. Otherwise a panel opened while Listen is off would think
+			// that stale tap is live, never start its own capture, and show a dead analyzer.
+			const bool wasKnown = lastBeatTick[slotIndex] != 0 || lastHeartbeat[slotIndex] != 0;
 			lastHeartbeat[slotIndex] = beat;
-			lastBeatTick[slotIndex] = now;
+			if (wasKnown)
+				lastBeatTick[slotIndex] = now;
 		}
 		snap.live = s.owner.load() != 0 && lastBeatTick[slotIndex] != 0 && now - lastBeatTick[slotIndex] < 500;
 		return true;

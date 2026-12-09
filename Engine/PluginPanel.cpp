@@ -281,6 +281,7 @@ struct Panel
 	unsigned tapRate = 0;
 	ULONGLONG lastTapProbe = 0;
 	CaptureTap tap;
+	bool captureActive = false; // the capture stream that also keeps the APO running
 	bool feeding = false;
 	double carry = 0.0;
 	LARGE_INTEGER lastTick = {};
@@ -306,11 +307,6 @@ struct Panel
 		if (!context.listenId.empty() && lstrcmpiW(context.sourceId.c_str(), context.listenId.c_str()) == 0)
 			return;
 
-		// The panel listens to the strip's source device only. Older builds could hand the Listen output
-		// over as the source; refuse that here, so a window can never show (or loop back) the wrong signal.
-		if (!context.listenId.empty() && lstrcmpiW(context.sourceId.c_str(), context.listenId.c_str()) == 0)
-			return;
-
 		int in = (std::max)(1, effect->numInputs()), out = (std::max)(1, effect->numOutputs());
 		inBuf.assign(in, std::vector<float>(kBlock, 0.0f));
 		outBuf.assign(out, std::vector<float>(kBlock, 0.0f));
@@ -318,22 +314,36 @@ struct Panel
 		for (auto& b : outBuf) outPtr.push_back(b.data());
 		QueryPerformanceCounter(&lastTick);
 
+		// Keep a capture open on the source even when the APO tap is used. A capture client keeps the
+		// endpoint (and so the APO) running when the user is not listening; without it, turning Listen
+		// off stops the stream and the plug-in's analyzer freezes.
+		startCapture();
+
 		// 1st choice: the tap the APO writes for this exact slot, i.e. what the previous slots produced.
 		// The APO may not have processed a block yet, so keep probing while it is missing (see feed()).
-		if (acquireTap())
-			return;
+		acquireTap();
+	}
 
-		// 2nd choice: the device itself, only so that the window is not dead before the APO runs.
+	// Opens a capture stream on the source device. It is both the fallback audio for the plug-in and the
+	// stream that keeps the APO processing while the user does not listen to the strip.
+	bool startCapture()
+	{
+		if (captureActive)
+			return true;
+		if (context.sourceId.empty())
+			return false;
 		std::wstring ignored;
-		if (context.sourceId.empty() || !tap.start(context.sourceId, context.sourceIsCapture, ignored))
-			return; // no device / device busy: the panel still works, just without live audio
+		if (!tap.start(context.sourceId, context.sourceIsCapture, ignored))
+			return false; // no device / device busy: the panel still works, just without live audio
 		interleaved.assign((size_t)kBlock * (std::max)(1u, tap.channels()), 0.0f);
 		if (!safePrepare(effect.get(), (float)tap.sampleRate(), kBlock))
 		{
 			tap.stop();
-			return;
+			return false;
 		}
+		captureActive = true;
 		feeding = true;
+		return true;
 	}
 
 	// Tries to attach to the APO's slot tap. Returns true when the tap is ready to be read.
@@ -357,6 +367,14 @@ struct Panel
 		useTap = true;
 		feeding = true;
 		return true;
+	}
+
+	// True while the APO is still publishing blocks for the slot. Shared memory keeps the last heartbeat
+	// and owner after a stream stops, so ask the reader (it tracks heartbeat movement over time).
+	bool tapIsLive()
+	{
+		LevelTap::Snapshot snap;
+		return tapSlot >= 0 && levelTap.read(tapSlot, snap) && snap.live;
 	}
 
 	// Pushes the slot's chained input through the plug-in (output discarded: the instance is only for its displays).
@@ -404,29 +422,44 @@ struct Panel
 		QueryPerformanceCounter(&now);
 		QueryPerformanceFrequency(&freq);
 		double dt = (double)(now.QuadPart - lastTick.QuadPart) / (double)freq.QuadPart;
+		lastTick = now;
+		ULONGLONG tick = GetTickCount64();
 
 		if (useTap)
 		{
-			lastTick = now;
-			feedTap(dt);
-			return;
+			// The APO stops publishing when the device stops streaming (for example when the user turns
+			// Listen off and nothing else captures the device). Do not keep feeding stale silence: go back
+			// to the capture stream, which also keeps the endpoint active.
+			if (tick - lastTapProbe > 500)
+			{
+				lastTapProbe = tick;
+				if (!tapIsLive())
+				{
+					useTap = false;
+					startCapture();
+				}
+			}
+			if (useTap)
+			{
+				feedTap(dt);
+				return;
+			}
 		}
-		if (!feeding)
-			return;
-		lastTick = now;
 
-		// the slot tap was not there yet: try again now and then, and switch over as soon as the APO writes it
-		ULONGLONG tick = GetTickCount64();
+		// The APO tap is not usable (no stream, no LiveMonitor yet, ...): use the capture stream.
+		// Try again now and then, and switch over as soon as the APO publishes the slot.
 		if (tick - lastTapProbe > 1000)
 		{
 			lastTapProbe = tick;
+			startCapture();
 			if (acquireTap())
 			{
-				tap.stop();
 				carry = 0.0;
 				return;
 			}
 		}
+		if (!feeding || !captureActive)
+			return;
 		carry += (std::min)(dt, 0.2) * tap.sampleRate();
 		size_t want = (size_t)carry;
 		carry -= (double)want;
