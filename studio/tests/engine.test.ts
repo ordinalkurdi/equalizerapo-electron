@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -236,7 +236,29 @@ describe('Store', () => {
     expect(store.loadPreset('P')?.slots[0].uid).not.toBe('keep-me') // a preset must not share uids with a strip
   })
 
-  it('round-trips state and presets, and fills fields that older files do not have', () => {    const store = tmp()
+  it('writes the APO config only when the text changed (the APO reloads on every write)', () => {
+    const store = tmp()
+    const s = strip('w1')
+    store.save({ strips: [s], selected: 'w1' })
+    const file = store.configPath(s)
+    const apo = join(store.apoDir, 'config.txt')
+    const before = { file: readFileSync(file, 'utf8'), apo: readFileSync(apo, 'utf8') }
+    // atomicWrite() renames a new file over the old one, so an unchanged save keeps the inode
+    const ticks = { file: statSync(file).ino, apo: statSync(apo).ino }
+
+    store.save({ strips: [s], selected: 'w1' })
+    expect(statSync(file).ino).toBe(ticks.file)
+    expect(statSync(apo).ino).toBe(ticks.apo)
+
+    s.volumeDb = 1.5 // a real change is written
+    store.save({ strips: [s], selected: 'w1' })
+    expect(statSync(file).ino).not.toBe(ticks.file)
+    expect(readFileSync(file, 'utf8')).toContain('Preamp: 1.5 dB')
+    expect(readFileSync(apo, 'utf8')).toBe(before.apo)
+  })
+
+  it('round-trips state and presets, and fills fields that older files do not have', () => {
+    const store = tmp()
     const s = strip('a')
     s.slots[0] = { type: 'delay', enabled: true, uid: 'd1', value: 5, unit: 'ms' }
     store.save({ strips: [s], selected: 'a' })
