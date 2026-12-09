@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="34" failures="1" errors="0" time="1.407028031">
+    <testsuite name="tests/engine.test.ts" timestamp="2026-12-09T20:06:45.060Z" hostname="(none)" tests="15" failures="1" errors="0" skipped="0" time="1.385430108">
+        <testcase classname="tests/engine.test.ts" name="NativeEngine (line protocol) &gt; lists devices, listens and stops" time="0.032712256">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="NativeEngine (line protocol) &gt; rejects feedback, and reports a lost device" time="0.031182075">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="NativeEngine (line protocol) &gt; APO status, install and a refused install" time="0.034457441">
+            <failure message="expected { registered: true, …(4) } to deeply equal { registered: true, …(3) }" type="AssertionError">
+AssertionError: expected { registered: true, …(4) } to deeply equal { registered: true, …(3) }
+
+- Expected
++ Received
+
+  {
+    &quot;audioDgOk&quot;: true,
+    &quot;configPath&quot;: &quot;C:\\cfg&quot;,
+    &quot;installed&quot;: true,
++   &quot;needsRepair&quot;: false,
+    &quot;registered&quot;: true,
+  }
+
+ ❯ tests/engine.test.ts:50:46
+            </failure>
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="NativeEngine (line protocol) &gt; plug-in panel: state changes, closing and errors" time="0.023152861">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: effects through the Windows APO &gt; installs the APO once for a output device and writes the configs" time="0.002015718">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: effects through the Windows APO &gt; installs the APO once for a input device and writes the configs" time="0.000773406">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: effects through the Windows APO &gt; every strip with a device gets its own Device: block" time="0.000738949">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: effects through the Windows APO &gt; reports a refused administrator prompt as an error" time="0.000547386">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: effects through the Windows APO &gt; feeds plug-in windows from the strip source, never from the Listen output" time="0.000770299">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: effects through the Windows APO &gt; clearing the device only rewrites the APO config" time="0.000709377">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: listen &gt; starts, stops and reports levels; refuses to feed a device back into itself" time="0.050124935">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: listen &gt; a microphone can be listened to on any output" time="0.000272176">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Controller: listen &gt; plug-in panel events are passed on" time="1.2026059">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Store &gt; files from older versions get slot uids, and presets get fresh ones" time="0.001948827">
+        </testcase>
+        <testcase classname="tests/engine.test.ts" name="Store &gt; round-trips state and presets, and fills fields that older files do not have" time="0.001520222">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/plugins.test.ts" timestamp="2026-12-09T20:06:45.067Z" hostname="(none)" tests="5" failures="0" errors="0" skipped="0" time="0.013690013">
+        <testcase classname="tests/plugins.test.ts" name="readPe &gt; reads the machine type and the export names (PE32+ and PE32)" time="0.002374553">
+        </testcase>
+        <testcase classname="tests/plugins.test.ts" name="readPe &gt; returns null for files that are not DLLs, and no exports for a DLL without an export table" time="0.0006039">
+        </testcase>
+        <testcase classname="tests/plugins.test.ts" name="scanPlugins &gt; finds 64 bit VST3 (files and bundles) and VST2 plug-ins and skips everything else" time="0.007963199">
+        </testcase>
+        <testcase classname="tests/plugins.test.ts" name="scanPlugins &gt; the same folder twice gives every plug-in once" time="0.0009461">
+        </testcase>
+        <testcase classname="tests/plugins.test.ts" name="filterPlugins &gt; every word has to match name, folder or format, in any case" time="0.000567055">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/shared.test.ts" timestamp="2026-12-09T20:06:45.068Z" hostname="(none)" tests="14" failures="0" errors="0" skipped="0" time="0.00790791">
+        <testcase classname="tests/shared.test.ts" name="configWriter &gt; writes preamp, filters and a disabled slot as comments" time="0.001722606">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="configWriter &gt; bypass and mute" time="0.000293346">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="configWriter &gt; skips flat graphic EQ and empty fields" time="0.000725133">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="configWriter &gt; every effect creates a slot that writes valid lines" time="0.000502473">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="dsp &gt; a peak filter has its gain at the centre frequency" time="0.000382826">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="dsp &gt; a low pass is -3 dB at the corner and falls above" time="0.000239558">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="dsp &gt; shelves reach their gain far from the corner" time="0.000191431">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="dsp &gt; sums bands and interpolates the graphic EQ" time="0.000405299">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="channel controls &gt; identity writes nothing, swap / invert / mono / pan write one Copy line" time="0.000552245">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="channel controls &gt; delay can be switched off" time="0.000323827">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="slots: drag and drop swap &gt; swaps two slots and they keep their uid" time="0.00064816">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="slots: drag and drop swap &gt; moving onto an empty slot works, bad indexes do nothing" time="0.000207417">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="slots: drag and drop swap &gt; the config follows the new order" time="0.00019573">
+        </testcase>
+        <testcase classname="tests/shared.test.ts" name="slots: drag and drop swap &gt; every slot gets a unique uid" time="0.000171849">
+        </testcase>
+    </testsuite>
+</testsuites>

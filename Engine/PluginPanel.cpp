@@ -21,63 +21,15 @@ namespace
 {
 	const wchar_t* kClassName = L"EapoPluginPanel";
 
-	// Windows timers are ~15.6 ms coarse by default, and on current Windows they are coalesced further when the
-	// machine is busy. Plug-in editors animate from their own Win32 timers (SetTimer), so they skip frames and the
-	// window looks like it runs at a few fps. Every audio host raises the timer resolution while an editor is open;
-	// do the same here, process wide and refcounted over all panels, so it is given back when the last one closes.
-	struct TimerResolution
-	{
-		UINT(WINAPI* begin)(UINT) = nullptr;
-		UINT(WINAPI* end)(UINT) = nullptr;
-		std::mutex mutex;
-		int users = 0;
+	// The plug-in editor is animated from this thread. 8 ms (~120 Hz) is fast enough for smooth
+	// analyzers and slow enough that a slow editor stays the limiting factor, not the timer.
+	constexpr int kIdleMs = 8;
 
-		void acquire()
-		{
-			if (!begin)
-				return;
-			std::lock_guard<std::mutex> lock(mutex);
-			if (users++ == 0)
-				begin(1);
-		}
-
-		void release()
-		{
-			if (!end)
-				return;
-			std::lock_guard<std::mutex> lock(mutex);
-			if (users > 0 && --users == 0)
-				end(1);
-		}
-	};
-
-	TimerResolution& timerResolution()
-	{
-		static TimerResolution tr;
-		static std::once_flag once;
-		std::call_once(once, [&]() {
-			// looked up dynamically: no import library needed for winmm
-			if (HMODULE winmm = LoadLibraryW(L"winmm.dll"))
-			{
-				tr.begin = reinterpret_cast<UINT(WINAPI*)(UINT)>(GetProcAddress(winmm, "timeBeginPeriod"));
-				tr.end = reinterpret_cast<UINT(WINAPI*)(UINT)>(GetProcAddress(winmm, "timeEndPeriod"));
-				if (!tr.begin || !tr.end)
-				{
-					FreeLibrary(winmm);
-					tr.begin = nullptr;
-					tr.end = nullptr;
-				}
-			}
-		});
-		return tr;
-	}
-
-	// Keeps the high timer resolution for as long as one panel exists (see timerResolution()).
-	struct TimerResolutionScope
-	{
-		TimerResolutionScope() { timerResolution().acquire(); }
-		~TimerResolutionScope() { timerResolution().release(); }
-	};
+	// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION exists since Windows 10 1803; keep the engine buildable
+	// with older SDK headers (a normal waitable timer is used then).
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 
 	std::vector<std::wstring> tokenize(const std::wstring& s)
 	{
@@ -325,9 +277,9 @@ struct Panel
 	std::atomic<bool> done{false};
 	std::atomic<HWND> hwnd{NULL};
 
-	// Live audio is pushed through the plug-in on its own thread. Doing it from the window thread (WM_TIMER)
-	// meant a heavy plug-in blocked its own painting: its editor crawled exactly while it ran here for the
-	// meters. Display work only, so the thread stays below normal priority.
+	// Live audio is pushed through the plug-in on its own thread. Doing it from the window thread
+	// meant a heavy plug-in blocked its own painting, so its editor crawled exactly while it ran
+	// there for the meters. Display work only, so the thread stays below normal priority.
 	std::thread feedThread;
 	std::atomic<bool> feedRun{false};
 
@@ -341,13 +293,6 @@ struct Panel
 	// One slice never processes more than this much audio. After a stall (device change, plug-in that is
 	// slower than real time) the rest is dropped instead of building a backlog of work to chew through.
 	static constexpr double kMaxCatchUp = 0.05;
-<<<<<<< HEAD
-	// Smallest amount of audio handed to the plug-in in one process() call. Feeding a few hundred frames every
-	// few milliseconds makes a plug-in run its per-callback work (FFT for analyzers, ...) far more often than any
-	// real host, for the same audio. Buffer up to host-like blocks instead.
-	static constexpr double kMinBlock = 256.0;
-=======
->>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 	bool canFeed = false; // setupFeeding() accepted the source device, so there is something to feed
 	LevelTap::LevelTapReader levelTap;
 	int tapSlot = -1;
@@ -355,11 +300,9 @@ struct Panel
 	uint64_t tapPos = 0;
 	unsigned tapRate = 0;
 	ULONGLONG lastTapProbe = 0;
-	ULONGLONG lastTapData = 0; // last time the APO tap actually had audio for us
 	CaptureTap tap;
 	bool captureActive = false; // the capture stream that also keeps the APO running
 	bool feeding = false;
-	bool editorChild = false; // the plug-in created its editor window inside ours
 	double carry = 0.0;
 	LARGE_INTEGER lastTick = {};
 	std::vector<float> interleaved;
@@ -423,7 +366,6 @@ struct Panel
 		}
 		captureActive = true;
 		feeding = true;
-		lastTapData = GetTickCount64();
 		return true;
 	}
 
@@ -445,7 +387,6 @@ struct Panel
 		tapSlot = slot;
 		tapRate = snap.sampleRate;
 		tapPos = 0;
-		lastTapData = GetTickCount64();
 		useTap = true;
 		feeding = true;
 		return true;
@@ -463,36 +404,19 @@ struct Panel
 	void feedTap(double dt)
 	{
 		carry += (std::min)(dt, kMaxCatchUp) * (double)tapRate;
-<<<<<<< HEAD
-		if (carry < kMinBlock)
-			return; // too little audio yet: keep it for the next slice (see kMinBlock)
-		carry = (std::min)(carry, kMaxCatchUp * (double)tapRate); // never let a backlog pile up
-=======
->>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 		size_t want = (size_t)carry;
 		carry -= (double)want;
 
 		float left[kBlock], right[kBlock];
 		const size_t srcCh = inBuf.size() > 1 ? 2 : 1;
-		ULONGLONG tick = GetTickCount64();
 		while (want > 0)
 		{
 			size_t n = (std::min)(want, (size_t)kBlock);
 			unsigned got = levelTap.readTap(tapSlot, tapPos, left, right, (unsigned)n);
-			if (got == 0)
+			if (got < n)
 			{
-				// The APO has not published the next block yet. Only invent silence when the stream really
-				// stopped (so the meters fall back then); otherwise wait for the data. Padding every slice
-				// with zeros chopped the signal an analyzer sees into real/silence pieces at slice rate.
-				if (tick - lastTapData < 250)
-					return;
-				std::fill(left, left + n, 0.0f);
-				std::fill(right, right + n, 0.0f);
-			}
-			else
-			{
-				n = got; // process only what really arrived
-				lastTapData = tick;
+				std::fill(left + got, left + n, 0.0f);
+				std::fill(right + got, right + n, 0.0f);
 			}
 			for (size_t c = 0; c < inBuf.size(); c++)
 			{
@@ -520,13 +444,6 @@ struct Panel
 	{
 		if (!canFeed)
 			return;
-<<<<<<< HEAD
-		// Nothing to show while the window is minimized: skip the work (an analyzer would repaint unseen).
-		HWND wnd = hwnd.load();
-		if (wnd && !IsWindowVisible(wnd))
-			return;
-=======
->>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 		LARGE_INTEGER now, freq;
 		QueryPerformanceCounter(&now);
 		QueryPerformanceFrequency(&freq);
@@ -570,12 +487,6 @@ struct Panel
 		if (!feeding || !captureActive)
 			return;
 		carry += (std::min)(dt, kMaxCatchUp) * tap.sampleRate();
-<<<<<<< HEAD
-		if (carry < kMinBlock)
-			return; // too little audio yet: keep it for the next slice (see kMinBlock)
-		carry = (std::min)(carry, kMaxCatchUp * tap.sampleRate()); // never let a backlog pile up
-=======
->>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 		size_t want = (size_t)carry;
 		carry -= (double)want;
 
@@ -588,19 +499,8 @@ struct Panel
 		{
 			size_t n = (std::min)(want, (size_t)kBlock);
 			size_t got = tap.read(interleaved.data(), n);
-			if (got == 0)
-			{
-				// Same as with the APO tap: no invented silence while audio is flowing, it would chop the
-				// signal into real / silence pieces. Silence only once the stream has really gone quiet.
-				if (tick - lastTapData < 250)
-					return;
-				std::fill(interleaved.begin(), interleaved.begin() + n * srcCh, 0.0f);
-			}
-			else
-			{
-				n = got; // process only what really arrived
-				lastTapData = tick;
-			}
+			if (got < n) // nothing playing: silence, so the plug-in's meters fall back
+				std::fill(interleaved.begin() + got * srcCh, interleaved.begin() + n * srcCh, 0.0f);
 			for (size_t c = 0; c < inBuf.size(); c++)
 			{
 				size_t sc = (std::min)(c, (size_t)srcCh - 1);
@@ -647,31 +547,6 @@ struct Panel
 			feedThread.join();
 	}
 
-<<<<<<< HEAD
-	// True once the plug-in created its editor window inside ours (then our own background must stay untouched).
-	bool hasEditorChild()
-	{
-		if (editorChild)
-			return true;
-		HWND wnd = hwnd.load();
-		if (!wnd)
-			return false;
-		EnumChildWindows(wnd, &Panel::findEditorChild, reinterpret_cast<LPARAM>(&editorChild));
-		return editorChild;
-	}
-
-	static BOOL CALLBACK findEditorChild(HWND child, LPARAM lp)
-	{
-		if (IsWindowVisible(child))
-		{
-			*reinterpret_cast<bool*>(lp) = true;
-			return FALSE;
-		}
-		return TRUE;
-	}
-
-=======
->>>>>>> 3ab0db3f16fa0927b177acc32ff7cb61f6ca58e1
 	// Window thread timer: the plug-in editor's idle callback. Many VST2 GUIs animate from here, so it must
 	// never wait for audio processing.
 	void poll()
@@ -704,27 +579,35 @@ struct Panel
 
 	static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 	{
-		Panel* self = reinterpret_cast<Panel*>(GetWindowLongPtrW(h, GWLP_USERDATA));
 		switch (msg)
 		{
 		case WM_NCCREATE:
 			SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
 			break;
 		case WM_ERASEBKGND:
-			// The plug-in's editor covers the client area. Erasing it black first would flash behind every paint,
-			// which on a repainting GUI (analyzers, meters) looks exactly like a stutter.
-			if (self && self->hasEditorChild())
-				return 1;
-			break;
-		case WM_TIMER:
-			if (self)
-				self->poll();
+			// The plug-in's editor owns the whole client area. Erasing our background here paints
+			// over it (a plug-in may draw straight into this window), so every frame became:
+			// black flash, then the editor again. That is what made analyzers look like they run
+			// at a low frame rate. Only resizes paint the (uncovered) margin, see WM_SIZE.
+			return 1;
+		case WM_SIZE:
+			{
+				RECT r;
+				if (GetClientRect(h, &r))
+				{
+					HDC dc = GetDC(h);
+					if (dc)
+					{
+						FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH)); // clipped away from child windows
+						ReleaseDC(h, dc);
+					}
+				}
+			}
 			return 0;
 		case WM_CLOSE:
 			DestroyWindow(h);
 			return 0;
 		case WM_DESTROY:
-			KillTimer(h, 1);
 			PostQuitMessage(0);
 			return 0;
 		}
@@ -734,7 +617,6 @@ struct Panel
 	void run(std::promise<std::wstring>* ready)
 	{
 		OleInitialize(NULL); // plug-in GUIs expect an STA (drag and drop, ...)
-		TimerResolutionScope timerResScope; // the editor's own animation timers must not be coalesced
 
 		static std::once_flag once;
 		std::call_once(once, []() {
@@ -742,7 +624,7 @@ struct Panel
 			wc.lpfnWndProc = wndProc;
 			wc.hInstance = GetModuleHandleW(NULL);
 			wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-			wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+			wc.hbrBackground = NULL; // the editor paints the client area; erasing it here would flicker
 			wc.lpszClassName = kClassName;
 			RegisterClassW(&wc);
 		});
@@ -770,7 +652,9 @@ struct Panel
 		last = initial;
 		setupFeeding(); // processing has to be prepared before the plug-in creates its window
 
-		DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+		// WS_CLIPCHILDREN keeps our own painting (and the initial fill) out of the editor's area when
+		// the plug-in puts its GUI into a child window; some editors draw straight into this window.
+		DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
 		HWND owner = (context.owner && IsWindow(context.owner)) ? context.owner : NULL; // owned windows stay in front of their owner
 		HWND wnd = CreateWindowExW(0, kClassName, effect->getName().c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 320, 120, owner, NULL, GetModuleHandleW(NULL), this);
 		if (!wnd)
@@ -789,17 +673,73 @@ struct Panel
 		effect->setSizeWindowFunc([this](int cw, int ch) { resizeClient(cw, ch); });
 
 		clampToMonitor(wnd, cursor, true); // next to the mouse cursor
+		// paint the client once, so there is no uninitialised area before the editor's first frame
+		RECT client;
+		if (GetClientRect(wnd, &client))
+		{
+			HDC dc = GetDC(wnd);
+			FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
+			ReleaseDC(wnd, dc);
+		}
 		ShowWindow(wnd, SW_SHOWNORMAL);
 		bringToFront(wnd); // also makes sure the window is really visible (see there) and in front of the Studio window
-		SetTimer(wnd, 1, 15, NULL);
 		ready->set_value(L"");
 		startFeeding(); // after the editor exists and the reply is out: processing never races its creation
 
-		MSG msg;
-		while (GetMessageW(&msg, NULL, 0, 0) > 0)
+		// The editor's animation tick. WM_TIMER is the lowest priority message: Windows coalesces it
+		// and delays it while the window paints or handles input, so analyzers updated from
+		// effEditIdle() (most VST2 GUIs) crawled as soon as the editor did real work. A waitable
+		// timer wakes this loop directly, so the idle callback is delivered at a steady rate even
+		// while the editor is busy. VST3 editors run their own timers; they still profit from the
+		// window queue not being flooded.
+		HANDLE idleTimer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+		const bool highRes = idleTimer != NULL;
+		if (!idleTimer)
+			idleTimer = CreateWaitableTimerW(NULL, FALSE, NULL);
+		if (idleTimer)
 		{
-			TranslateMessage(&msg);
-			safeDispatch(&msg);
+			LARGE_INTEGER due;
+			due.QuadPart = highRes ? -(LONGLONG)kIdleMs * 10000 : -156000; // relative time, 100 ns units
+			SetWaitableTimer(idleTimer, &due, highRes ? kIdleMs : 15, NULL, NULL, FALSE);
+		}
+
+		MSG msg;
+		if (!idleTimer)
+		{
+			// no timer available (should not happen): plain message loop, i.e. keep old behaviour
+			while (GetMessageW(&msg, NULL, 0, 0) > 0)
+			{
+				TranslateMessage(&msg);
+				safeDispatch(&msg);
+			}
+		}
+		else
+		{
+			for (;;)
+			{
+				DWORD wait = MsgWaitForMultipleObjectsEx(1, &idleTimer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+				if (wait == WAIT_FAILED)
+					break;
+				// Always drain the queue, also when the timer fired: a slow editor must not let its
+				// own input and paints pile up behind the idle callbacks.
+				if (wait == WAIT_OBJECT_0)
+					poll(); // effEditIdle: redraw / animate the editor
+				bool quit = false;
+				while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+				{
+					if (msg.message == WM_QUIT)
+					{
+						quit = true;
+						break;
+					}
+					TranslateMessage(&msg);
+					safeDispatch(&msg);
+				}
+				if (quit)
+					break;
+			}
+			CancelWaitableTimer(idleTimer);
+			CloseHandle(idleTimer);
 		}
 
 		// final state, then clean up

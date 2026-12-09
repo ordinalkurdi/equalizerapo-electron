@@ -14,6 +14,14 @@ import type { VstPlugin } from '../shared/plugins'
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
 const flag = (name: string): boolean => process.argv.includes(`--${name}`)
 
+// A native plug-in panel is a separate window on top of the Studio window. Chromium's native window
+// occlusion tracker then treats the Studio window as covered and throttles its rendering, which makes
+// the whole app feel slow while a panel is open. The app has to stay live (meters, timers), so turn
+// that throttling off. Must be set before app is ready.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+
 const dataDir = arg('data-dir') ?? join(app.getPath('userData'), 'data')
 const shotFile = arg('screenshot')
 const evalCode = arg('eval') // test hook: JavaScript run in the page before the screenshot
@@ -41,7 +49,13 @@ function createWindow(): void {
     title: 'Equalizer APO Studio',
     autoHideMenuBar: true,
     frame: false, // the app draws its own title bar (like the FL Studio mixer)
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      backgroundThrottling: false // keep rendering while a native plug-in window has the focus
+    }
   })
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
