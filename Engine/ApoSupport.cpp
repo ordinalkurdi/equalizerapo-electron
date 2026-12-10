@@ -1,9 +1,16 @@
 #include "stdafx.h"
 #include <shellapi.h>
 #include <objbase.h>
+#include <sddl.h>
+#include <shlwapi.h>
+#include <atomic>
+#include <thread>
 #include "DeviceAPOInfo.h"
 #include "helpers/RegistryHelper.h"
 #include "ApoSupport.h"
+
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shlwapi.lib")
 
 namespace eapo
 {
@@ -52,6 +59,88 @@ namespace
 	{
 		return L"\"" + s + L"\"";
 	}
+
+	const wchar_t* verifiedValue = L"StudioVerified";
+
+	std::wstring childKey(const std::wstring& guid)
+	{
+		return APP_REGPATH L"\\Child APOs\\" + guid;
+	}
+
+	// Listens on the pipe the APO reports to (DeviceTestPipeName) while a test stream is opened on the device.
+	// Returns true if Windows really loaded the wanted APO stage there. Throws DeviceException if no stream opens.
+	bool apoLoads(DeviceAPOInfo& info, const std::wstring& guid)
+	{
+		const std::wstring name = L"EqualizerAPOStudioTest" + std::to_wstring(GetCurrentProcessId());
+		const std::wstring path = L"\\\\.\\pipe\\" + name;
+		// the APO lives in audiodg (LOCAL SERVICE), which needs write access
+		SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, FALSE};
+		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;LS)(A;;GW;;;WD)",
+				SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL))
+			throw DeviceException(L"pipe security");
+		HANDLE pipe = CreateNamedPipeW(path.c_str(), PIPE_ACCESS_INBOUND, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+			1, 0, 4096, 0, &sa);
+		LocalFree(sa.lpSecurityDescriptor);
+		if (pipe == INVALID_HANDLE_VALUE)
+			throw DeviceException(L"pipe");
+
+		const std::string wantedGuid(guid.begin(), guid.end());
+		const std::string wantedStage = info.isInput() ? "\"PreMix\"" : "\"PostMix\""; // outputs process in post-mix
+		std::atomic<bool> stop(false), loaded(false);
+		std::thread reader([&]() {
+			while (!stop)
+			{
+				if (ConnectNamedPipe(pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED)
+				{
+					char buffer[1024] = {};
+					DWORD n = 0;
+					if (ReadFile(pipe, buffer, sizeof(buffer) - 1, &n, NULL) && n > 0 &&
+						StrStrIA(buffer, wantedGuid.c_str()) != NULL && strstr(buffer, wantedStage.c_str()) != NULL)
+						loaded = true;
+				}
+				DisconnectNamedPipe(pipe);
+			}
+		});
+
+		bool opened = false;
+		try
+		{
+			RegistryHelper::writeValue(APP_REGPATH, L"DeviceTestPipeName", name);
+			// right after a service restart the device may need a moment
+			for (int attempt = 0; attempt < 10 && !opened; attempt++)
+			{
+				try
+				{
+					info.testAPOInstallation();
+					opened = true;
+				}
+				catch (DeviceException&)
+				{
+					Sleep(1000);
+				}
+			}
+			Sleep(1000);
+			RegistryHelper::deleteValue(APP_REGPATH, L"DeviceTestPipeName");
+		}
+		catch (...)
+		{
+		}
+
+		stop = true;
+		// wake the reader out of ConnectNamedPipe
+		HANDLE wake = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+		if (wake != INVALID_HANDLE_VALUE)
+			CloseHandle(wake);
+		else
+			CancelSynchronousIo((HANDLE)reader.native_handle());
+		reader.join();
+		CloseHandle(pipe);
+
+		// a failed APO can also make the stream fail to open, so a load report counts either way
+		if (!opened && !loaded)
+			throw DeviceException(L"could not open a test stream");
+		return loaded;
+	}
 }
 
 std::wstring guidFromEndpointId(const std::wstring& endpointId)
@@ -79,7 +168,11 @@ ApoStatus apoStatus(const std::wstring& endpointId)
 	{
 		DeviceAPOInfo info;
 		// MMDevices registry keys are named by the bare {guid}, not by the whole endpoint id
-		st.installed = info.load(guidFromEndpointId(endpointId)) && info.isInstalled() && !info.isEnhancementsDisabled();
+		const std::wstring guid = guidFromEndpointId(endpointId);
+		st.installed = info.load(guid) && info.isInstalled() && !info.isEnhancementsDisabled();
+		// installed but never seen loading: let the elevated helper test it once
+		st.needsRepair = st.installed && !info.isDisabled() && !info.isUnplugged() &&
+			!(RegistryHelper::keyExists(childKey(guid)) && RegistryHelper::valueExists(childKey(guid), verifiedValue));
 	}
 	catch (...)
 	{
@@ -172,11 +265,69 @@ int apoHelperMain(int argc, wchar_t** argv)
 		if (changed)
 			restartAudioService();
 
-		// verify: the registry must really show the APO on this device now (install() silently does nothing
-		// when no stage is selected), otherwise the app would report success while nothing is processed
+		// Registry entries alone prove nothing: some drivers never load a given slot. Open a stream and
+		// wait for the APO to report; if it does not, try the other slots (like Device Selector's options).
 		DeviceAPOInfo check;
 		if (!check.load(guid) || !check.isInstalled())
 			return 5;
+		if (check.isDisabled() || check.isUnplugged())
+			return 0; // cannot be tested now; apoStatus() does not ask for repair in this state
+
+		const DeviceAPOInfo::InstallState original = check.getCurrentInstallState();
+		bool works;
+		try
+		{
+			works = apoLoads(check, guid);
+		}
+		catch (DeviceException&)
+		{
+			return 6;
+		}
+
+		auto switchTo = [&](const DeviceAPOInfo::InstallState& state) {
+			DeviceAPOInfo next;
+			if (!next.load(guid))
+				throw DeviceException(L"device lost");
+			next.getSelectedInstallState() = state;
+			if (next.isInstalled())
+				next.reinstall();
+			else
+				next.install();
+			restartAudioService();
+		};
+
+		for (auto mode : {DeviceAPOInfo::INSTALL_LFX_GFX, DeviceAPOInfo::INSTALL_SFX_MFX, DeviceAPOInfo::INSTALL_SFX_EFX})
+		{
+			if (works)
+				break;
+			// for microphones SFX/MFX and SFX/EFX write the same single value
+			if (mode == original.installMode || (check.isInput() && mode != DeviceAPOInfo::INSTALL_LFX_GFX &&
+				original.installMode != DeviceAPOInfo::INSTALL_LFX_GFX))
+				continue;
+			if (check.isInput() && mode == DeviceAPOInfo::INSTALL_SFX_MFX && original.installMode == DeviceAPOInfo::INSTALL_LFX_GFX)
+				continue;
+			DeviceAPOInfo::InstallState state = original;
+			state.installMode = mode;
+			switchTo(state);
+			DeviceAPOInfo tested;
+			if (tested.load(guid))
+			{
+				try
+				{
+					works = apoLoads(tested, guid);
+				}
+				catch (DeviceException&)
+				{
+				}
+			}
+		}
+
+		if (!works)
+		{
+			switchTo(original);
+			return 5;
+		}
+		RegistryHelper::writeValue(childKey(guid), verifiedValue, L"1");
 		return 0;
 	}
 	catch (RegistryException&)

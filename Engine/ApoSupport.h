@@ -3,7 +3,8 @@
 // Installing needs administrator rights, so it runs as an elevated one-shot of this very exe:
 //     eapo-engine.exe --apo install <endpointId> <configDir>
 //     eapo-engine.exe --apo uninstall <endpointId>
-// Exit codes: 0 ok, 2 APO could not be registered, 3 install failed, 4 device not found
+// Exit codes: 0 ok, 2 APO could not be registered, 3 install failed, 4 device not found,
+// 5 Windows does not load the APO on the device, 6 the device could not be opened for the test
 #pragma once
 #include <string>
 
