@@ -285,6 +285,7 @@ export function App(): ReactElement {
             patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))
           }}
           onAddSlot={() => selected && patchStrip(selected.id, (s) => ({ slots: [...s.slots, emptySlot()] }))}
+          onRemoveSlot={(i) => selected && patchStrip(selected.id, (s) => ({ slots: s.slots.filter((_, k) => k !== i) }))}
           onSwapSlots={(a, b) => selected && patchStrip(selected.id, (s) => ({ slots: swapSlots(s.slots, a, b) }))}
           plugins={plugins}
           onRescanPlugins={async () => setPlugins(await window.studio.plugins(true))}

@@ -20,6 +20,7 @@ interface Props {
   onOpenPanel: (index: number) => void
   onSwapSlots: (a: number, b: number) => void
   onAddSlot: () => void
+  onRemoveSlot: (index: number) => void
   plugins: VstPlugin[]
   onRescanPlugins: () => Promise<void>
 }
@@ -131,6 +132,10 @@ export function FlRightPanel(p: Props): ReactElement {
             onOpenPanel={() => p.onOpenPanel(i)}
             plugins={p.plugins}
             onRescanPlugins={p.onRescanPlugins}
+            onRemove={() => {
+              p.onRemoveSlot(i)
+              setOpen(null)
+            }}
             onMove={(delta) => {
               if (i + delta >= strip.slots.length) return
               p.onSwapSlots(i, i + delta)

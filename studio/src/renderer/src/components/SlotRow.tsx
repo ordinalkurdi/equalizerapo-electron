@@ -21,6 +21,7 @@ interface Props {
   onRescanPlugins: () => Promise<void>
   /** move the slot up (-1) or down (+1) */
   onMove: (delta: -1 | 1) => void
+  onRemove: () => void
   /** drag and drop: dropping a slot on another one swaps them */
   dragging: boolean
   dropTarget: boolean
@@ -46,7 +47,7 @@ function summary(slot: Slot): string {
   }
 }
 
-export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, onOpenPanel, plugins, onRescanPlugins, onMove, dragging, dropTarget, onDragStart, onDragEnter, onDrop, onDragEnd }: Props): ReactElement {
+export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, onOpenPanel, plugins, onRescanPlugins, onMove, onRemove, dragging, dropTarget, onDragStart, onDragEnter, onDrop, onDragEnd }: Props): ReactElement {
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null)
   const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null)
   const empty = slot.type === null
@@ -200,7 +201,9 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
           onClose={() => setCtx(null)}
           items={
             empty
-              ? [{ label: 'Choose effect or plug-in...', onClick: () => setPicker({ x: ctx.x, y: ctx.y }) }]
+              ? [{ label: 'Choose effect or plug-in...', onClick: () => setPicker({ x: ctx.x, y: ctx.y }) },
+                  { label: 'Remove slot', onClick: onRemove }
+                ]
               : [
                   isVst
                     ? { label: 'Open plug-in panel', onClick: onOpenPanel, disabled: !(slot.type === 'vst' && slot.library.trim()) }
