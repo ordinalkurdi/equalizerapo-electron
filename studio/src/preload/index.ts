@@ -17,6 +17,7 @@ const api: StudioApi = {
   release: (id) => ipcRenderer.invoke('release', id),
   presets: () => ipcRenderer.invoke('presets'),
   savePreset: (n, s) => ipcRenderer.invoke('preset:save', n, s),
+  deletePreset: (n) => ipcRenderer.invoke('preset:delete', n),
   getAutoStart: () => ipcRenderer.invoke('autostart:get'),
   setAutoStart: (on) => ipcRenderer.invoke('autostart:set', on),
   openDataFolder: () => ipcRenderer.invoke('data:open'),

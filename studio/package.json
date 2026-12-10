@@ -1,7 +1,7 @@
 {
   "name": "eapo-studio",
   "productName": "Equalizer APO Studio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Virtual audio devices with per-device effect chains (mixer-style), all in one app.",
   "main": "./out/main/index.js",

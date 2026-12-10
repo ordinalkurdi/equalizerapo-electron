@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AppState, Strip } from '../shared/types'
 import { SLOT_COUNT } from '../shared/types'
@@ -115,6 +115,11 @@ export class Store {
     if (!n) return false
     atomicWrite(join(this.dir, 'presets', n + '.json'), JSON.stringify({ volumeDb: strip.volumeDb, slots: strip.slots }, null, 2))
     return true
+  }
+
+  deletePreset(name: string): void {
+    const n = safeName(name)
+    if (n) rmSync(join(this.dir, 'presets', n + '.json'), { force: true })
   }
 
   loadPreset(name: string): Pick<Strip, 'slots' | 'volumeDb'> | null {

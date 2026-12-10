@@ -20,6 +20,7 @@ export function App(): ReactElement {
   const [hint, setHint] = useState('')
   const [confirmDelete, setConfirmDelete] = useState('')
   const [saveName, setSaveName] = useState<string | null>(null) // preset name dialog
+  const [confirmPreset, setConfirmPreset] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [openPanels, setOpenPanels] = useState<Set<string>>(new Set()) // 'stripId:slot' of open plug-in windows
   const [applying, setApplying] = useState(false)
@@ -197,6 +198,13 @@ export function App(): ReactElement {
     if (p) patchStrip(s.id, { slots: p.slots, volumeDb: p.volumeDb, preset: name })
   }
 
+  const deletePreset = async (name: string): Promise<void> => {
+    setConfirmPreset('')
+    await window.studio.deletePreset(name)
+    setPresets(await window.studio.presets())
+    setState((cur) => (cur ? { ...cur, strips: cur.strips.map((x) => (x.preset === name ? { ...x, preset: '' } : x)) } : cur))
+  }
+
   const savePreset = async (name: string): Promise<void> => {
     if (!selected) return
     if (await window.studio.savePreset(name, selected)) {
@@ -222,32 +230,11 @@ export function App(): ReactElement {
         <section className="fl-left">
           <div className="fl-topbar">
             <button className="fl-appicon" title="Equalizer APO Studio" />
-            <button className="fl-plus" onClick={addStrip} title="Add a strip">
-              +
-            </button>
-            <div className="fl-select preset">
-              <select
-                disabled={!selected}
-                value={selected?.preset ?? ''}
-                title="Preset of the selected strip"
-                onChange={(e) => selected && e.target.value && void applyPreset(selected, e.target.value)}
-              >
-                <option value="">{presets.length ? '(preset)' : '(no presets yet)'}</option>
-                {presets.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button className="fl-savepreset" disabled={!selected} title="Save the effects of the selected strip as a preset" onClick={() => selected && setSaveName(selected.preset || '')}>
-              Save
-            </button>
             <button className="fl-savepreset" title="Settings" onClick={() => setSettingsOpen(true)}>
               ⚙ Settings
             </button>
             <button className="fl-savepreset danger" disabled={!selected} title="Delete the selected strip" onClick={() => selected && (confirmDelete === selected.id ? (setConfirmDelete(''), void deleteStrip(selected.id)) : setConfirmDelete(selected.id))}>
-              {selected && confirmDelete === selected.id ? 'Really?' : 'Delete'}
+              {selected && confirmDelete === selected.id ? 'Really?' : 'Delete strip'}
             </button>
           </div>
 
@@ -284,6 +271,36 @@ export function App(): ReactElement {
             if (old.type === 'vst' && (slot.type !== 'vst' || slot.uid !== old.uid)) void window.studio.closePanel(selected.id, old.uid)
             patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))
           }}
+          presetBar={
+            <div className="fl-presetrow">
+              <div className="fl-select preset grow">
+                <select
+                  disabled={!selected}
+                  value={selected?.preset ?? ''}
+                  title="Preset of the selected strip"
+                  onChange={(e) => selected && e.target.value && void applyPreset(selected, e.target.value)}
+                >
+                  <option value="">{presets.length ? '(preset)' : '(no presets yet)'}</option>
+                  {presets.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button className="fl-savepreset" disabled={!selected} title="Save the effects of this strip as a preset" onClick={() => selected && setSaveName(selected.preset || '')}>
+                Save
+              </button>
+              <button
+                className="fl-savepreset danger"
+                disabled={!selected?.preset}
+                title="Delete the chosen preset (the effects stay on the strip)"
+                onClick={() => selected?.preset && (confirmPreset === selected.preset ? void deletePreset(selected.preset) : setConfirmPreset(selected.preset))}
+              >
+                {selected?.preset && confirmPreset === selected.preset ? 'Really?' : 'Remove'}
+              </button>
+            </div>
+          }
           onAddSlot={() => selected && patchStrip(selected.id, (s) => ({ slots: [...s.slots, emptySlot()] }))}
           onRemoveSlot={(i) => selected && patchStrip(selected.id, (s) => ({ slots: s.slots.filter((_, k) => k !== i) }))}
           onSwapSlots={(a, b) => selected && patchStrip(selected.id, (s) => ({ slots: swapSlots(s.slots, a, b) }))}

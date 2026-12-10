@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { ReactElement } from 'react'
 import { useEffect, useState, useRef } from 'react'
 import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
@@ -20,6 +21,7 @@ interface Props {
   onOpenPanel: (index: number) => void
   onSwapSlots: (a: number, b: number) => void
   onAddSlot: () => void
+  presetBar: ReactNode
   onRemoveSlot: (index: number) => void
   plugins: VstPlugin[]
   onRescanPlugins: () => Promise<void>
@@ -102,6 +104,7 @@ export function FlRightPanel(p: Props): ReactElement {
       </div>
       <div className="fl-hint">{p.hint}</div>
 
+      {p.presetBar}
       <div className="fl-slots">
         {strip?.slots.map((slot, i) => (
           <SlotRow

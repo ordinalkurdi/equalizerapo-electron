@@ -126,6 +126,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('release', (_e, id: string) => controller.release(id))
   ipcMain.handle('presets', () => store.presets())
   ipcMain.handle('preset:save', (_e, name: string, strip: Strip) => store.savePreset(name, strip))
+  ipcMain.handle('preset:delete', (_e, name: string) => store.deletePreset(name))
   ipcMain.handle('preset:load', (_e, name: string) => store.loadPreset(name))
   ipcMain.handle('panel:open', async (_e, req: PanelRequest) => {
     // the plug-in window (a window of the engine process) is owned by this window: it stays in front of it
