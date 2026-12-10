@@ -4,7 +4,6 @@ import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
 import { stripToConfig } from '../../../shared/configWriter'
 import type { VstPlugin } from '../../../shared/plugins'
 import { Icon } from './Icons'
-import { NumField } from './NumField'
 import { SlotRow } from './SlotRow'
 
 interface Props {
@@ -30,12 +29,10 @@ export function FlRightPanel(p: Props): ReactElement {
   const [open, setOpen] = useState<number | null>(null)
   const lastListen = useRef('')
   const [showConfig, setShowConfig] = useState(false)
-  const [delayOpen, setDelayOpen] = useState(false)
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState<number | null>(null)
   useEffect(() => {
     setOpen(null)
-    setDelayOpen(false)
   }, [strip?.id])
 
   const outputs = p.devices.filter((d) => d.kind === 'output')
@@ -91,20 +88,7 @@ export function FlRightPanel(p: Props): ReactElement {
             </optgroup>
           </select>
         </div>
-        <button className={`fl-roundbtn big${strip && strip.delayMs > 0 && strip.delayOn ? ' on' : ''}`} disabled={!strip} title="Delay of this device" onClick={() => setDelayOpen(!delayOpen)}>
-          <Icon name="clock" size={13} />
-        </button>
       </div>
-      {delayOpen && strip && (
-        <div className="fl-delayrow">
-          <span>Delay</span>
-          <NumField value={strip.delayMs} min={0} max={5000} digits={2} onChange={(delayMs) => p.onPatch({ delayMs, delayOn: true })} />
-          <span>ms</span>
-          <label>
-            <input type="checkbox" checked={strip.delayOn} onChange={(e) => p.onPatch({ delayOn: e.target.checked })} /> on
-          </label>
-        </div>
-      )}
       <div className="fl-applyrow">
         <button
           className={`fl-applybtn${p.applying ? ' busy' : ''}`}

@@ -75,6 +75,12 @@ export class Store {
         return {
           ...base,
           ...st,
+          // these controls were removed from the UI: reset them so no hidden setting keeps changing the sound
+          pan: 0,
+          swap: false,
+          invert: false,
+          mono: false,
+          delayMs: 0,
           slots: Array.from({ length: Math.max(SLOT_COUNT, st.slots?.length ?? 0) }, (_, i) => {
             const sl = st.slots?.[i]
             return sl ? { ...sl, uid: sl.uid || newUid() } : emptySlot()
