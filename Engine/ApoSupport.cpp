@@ -148,7 +148,7 @@ namespace
 
 		const std::string wantedGuid(guid.begin(), guid.end());
 		const std::string wantedStage = info.isInput() ? "\"PreMix\"" : "\"PostMix\""; // outputs process in post-mix
-		std::atomic<bool> stop(false), loaded(false);
+		std::atomic<bool> stop(false), loaded(false), done(false);
 		std::thread reader([&]() {
 			while (!stop)
 			{
@@ -162,6 +162,7 @@ namespace
 				}
 				DisconnectNamedPipe(pipe);
 			}
+			done = true;
 		});
 
 		bool opened = false;
@@ -189,12 +190,16 @@ namespace
 		}
 
 		stop = true;
-		// wake the reader out of ConnectNamedPipe
-		HANDLE wake = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-		if (wake != INVALID_HANDLE_VALUE)
-			CloseHandle(wake);
-		else
-			CancelSynchronousIo((HANDLE)reader.native_handle());
+		// wake the reader out of ConnectNamedPipe/ReadFile; repeat, it may not be blocked yet at the first try
+		while (!done)
+		{
+			HANDLE wake = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+			if (wake != INVALID_HANDLE_VALUE)
+				CloseHandle(wake);
+			else
+				CancelSynchronousIo((HANDLE)reader.native_handle());
+			Sleep(50);
+		}
 		reader.join();
 		CloseHandle(pipe);
 

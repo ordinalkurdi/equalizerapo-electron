@@ -104,7 +104,7 @@ export class NativeEngine extends EventEmitter implements Engine {
   }
 
   async apoStatus(endpointId: string): Promise<ApoStatus> {
-    const r = await this.request('apostatus', endpointId)
+    const r = await this.requestWithTimeout(APO_TIMEOUT_MS, 'apostatus', endpointId)
 
     return {
       registered: !!r.registered,
