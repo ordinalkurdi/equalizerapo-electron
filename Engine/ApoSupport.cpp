@@ -425,7 +425,7 @@ int apoHelperMain(int argc, wchar_t** argv)
 			{
 				removeApo();
 				restoreEffects(guid, check.isInput());
-				switchTo(original);
+				restartAudioService(); // leave the device as Windows had it
 				return 5;
 			}
 		}
