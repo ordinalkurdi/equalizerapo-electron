@@ -247,3 +247,5 @@ paket-files/
 /deps/*/build/
 /build-*/
 /artifacts/
+
+!third_party/rnnoise/src/x86/
