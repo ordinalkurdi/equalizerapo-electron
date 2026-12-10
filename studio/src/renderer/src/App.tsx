@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
+import { Settings } from './components/Settings'
 import { emptySlot, newStrip, swapSlots } from '../../shared/effects'
 import type { VstPlugin } from '../../shared/plugins'
 import { setLevels } from './levelStore'
@@ -19,6 +20,7 @@ export function App(): ReactElement {
   const [hint, setHint] = useState('')
   const [confirmDelete, setConfirmDelete] = useState('')
   const [saveName, setSaveName] = useState<string | null>(null) // preset name dialog
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [openPanels, setOpenPanels] = useState<Set<string>>(new Set()) // 'stripId:slot' of open plug-in windows
   const [applying, setApplying] = useState(false)
   const stateRef = useRef<AppState | null>(null)
@@ -241,6 +243,9 @@ export function App(): ReactElement {
             <button className="fl-savepreset" disabled={!selected} title="Save the effects of the selected strip as a preset" onClick={() => selected && setSaveName(selected.preset || '')}>
               Save
             </button>
+            <button className="fl-savepreset" title="Settings" onClick={() => setSettingsOpen(true)}>
+              ⚙ Settings
+            </button>
             <button className="fl-savepreset danger" disabled={!selected} title="Delete the selected strip" onClick={() => selected && (confirmDelete === selected.id ? (setConfirmDelete(''), void deleteStrip(selected.id)) : setConfirmDelete(selected.id))}>
               {selected && confirmDelete === selected.id ? 'Really?' : 'Delete'}
             </button>
@@ -291,6 +296,13 @@ export function App(): ReactElement {
 
       <footer className="statusbar">
         <span className="msg">{message || 'Click + to add a strip, then pick the device on the right.'}</span>
+        {settingsOpen && (
+          <Settings
+            autoApply={state.autoApplyOnStart !== false}
+            onAutoApply={(on) => setState((cur) => (cur ? { ...cur, autoApplyOnStart: on } : cur))}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
         <label className="autoapply" title="Apply every strip to its device through Equalizer APO when the app starts">
           <input
             type="checkbox"

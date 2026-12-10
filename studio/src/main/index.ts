@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain } from 'electron'
+import { BrowserWindow, Menu, app, dialog, ipcMain, shell } from 'electron'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppState, PanelRequest, Strip } from '../shared/types'
@@ -110,6 +110,14 @@ app.whenReady().then(async () => {
     controller.setStrips(state.strips)
     controller.setAutoApplyOnStart(state.autoApplyOnStart !== false)
     store.save(state)
+  })
+  ipcMain.handle('autostart:get', () => app.getLoginItemSettings().openAtLogin)
+  ipcMain.handle('autostart:set', (_e, on: boolean) => {
+    app.setLoginItemSettings({ openAtLogin: on === true })
+    return app.getLoginItemSettings().openAtLogin
+  })
+  ipcMain.handle('data:open', async () => {
+    await shell.openPath(dataDir)
   })
   ipcMain.handle('devices', () => controller.devices())
   ipcMain.handle('status', () => controller.status())

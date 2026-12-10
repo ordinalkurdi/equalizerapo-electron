@@ -102,6 +102,9 @@ export interface AppState {
 
 /** What the preload script exposes to the renderer as window.studio */
 export interface StudioApi {
+  getAutoStart(): Promise<boolean>
+  setAutoStart(on: boolean): Promise<boolean>
+  openDataFolder(): Promise<void>
   loadState(): Promise<AppState>
   saveState(state: AppState): Promise<void>
   devices(): Promise<PhysicalDevice[]>
