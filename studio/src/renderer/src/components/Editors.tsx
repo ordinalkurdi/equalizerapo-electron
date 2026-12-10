@@ -87,16 +87,24 @@ export function GraphicEditor({ slot, set }: { slot: Of<'graphic'>; set: Patch<O
   )
 }
 
+function NoiseSlider({ label, value, max, step, onChange }: { label: string; value: number; max: number; step: number; onChange: (v: number) => void }): ReactElement {
+  const change = (text: string): void => onChange(Math.min(max, Math.max(0, Number(text) || 0)))
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <div style={{ marginBottom: 4 }}>{label}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <input type="number" min={0} max={max} step={step} value={value} onChange={(e) => change(e.target.value)} style={{ width: 64 }} />
+        <input type="range" min={0} max={max} step={step} value={value} onChange={(e) => change(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+      </div>
+    </div>
+  )
+}
+
 export function NoiseEditor({ slot, set }: { slot: Of<'rnnoise'>; set: Patch<Of<'rnnoise'>> }): ReactElement {
   return (
-    <div className="editor row">
-      <label>
-        Voice threshold %{' '}
-        <input type="number" min={0} max={99} value={slot.threshold} onChange={(e) => set({ threshold: Number(e.target.value) })} />
-      </label>
-      <label>
-        Hold ms <input type="number" min={0} max={2000} step={50} value={slot.graceMs} onChange={(e) => set({ graceMs: Number(e.target.value) })} />
-      </label>
+    <div className="editor">
+      <NoiseSlider label="Voice threshold (%)" value={slot.threshold} max={99} step={1} onChange={(threshold) => set({ threshold })} />
+      <NoiseSlider label="Hold after speech (ms)" value={slot.graceMs} max={2000} step={10} onChange={(graceMs) => set({ graceMs })} />
     </div>
   )
 }
