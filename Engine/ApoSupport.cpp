@@ -67,6 +67,68 @@ namespace
 		return APP_REGPATH L"\\Child APOs\\" + guid;
 	}
 
+	// Effect values of an endpoint: LFX, GFX, SFX, MFX, EFX and the composite SFX/MFX/EFX lists
+	const int effectIds[] = {1, 2, 5, 6, 7, 13, 14, 15};
+
+	// copies one value with its type; returns false if the source does not have it
+	bool copyValue(const std::wstring& from, const std::wstring& to, const std::wstring& name)
+	{
+		HKEY source, target;
+		if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, from.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &source) != ERROR_SUCCESS)
+			return false;
+		BYTE data[4096];
+		DWORD type = 0, size = sizeof(data);
+		LSTATUS status = RegQueryValueExW(source, name.c_str(), NULL, &type, data, &size);
+		RegCloseKey(source);
+		if (status != ERROR_SUCCESS)
+			return false;
+		if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, to.c_str(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &target) != ERROR_SUCCESS)
+			throw DeviceException(L"cannot write " + to);
+		status = RegSetValueExW(target, name.c_str(), 0, type, data, size);
+		RegCloseKey(target);
+		if (status != ERROR_SUCCESS)
+			throw DeviceException(L"cannot write " + name);
+		return true;
+	}
+
+	std::wstring fxPath(const std::wstring& guid, bool input)
+	{
+		return std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\") +
+			(input ? L"Capture\\" : L"Render\\") + guid + L"\\FxProperties";
+	}
+
+	std::wstring backupPath(const std::wstring& guid)
+	{
+		return L"SOFTWARE\\EqualizerAPO\\StudioBackup\\" + guid;
+	}
+
+	std::wstring effectName(int id)
+	{
+		return L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}," + std::to_wstring(id);
+	}
+
+	// removes every effect from the device, remembering each one for restoreEffects()
+	void clearEffects(const std::wstring& guid, bool input)
+	{
+		RegistryHelper::createKey(APP_REGPATH L"\\StudioBackup");
+		RegistryHelper::createKey(APP_REGPATH L"\\StudioBackup\\" + guid);
+		for (int id : effectIds)
+		{
+			if (copyValue(fxPath(guid, input), backupPath(guid), effectName(id)))
+				RegistryHelper::deleteValue(L"HKEY_LOCAL_MACHINE\\" + fxPath(guid, input), effectName(id));
+		}
+	}
+
+	void restoreEffects(const std::wstring& guid, bool input)
+	{
+		const std::wstring key = APP_REGPATH L"\\StudioBackup\\" + guid;
+		if (!RegistryHelper::keyExists(key))
+			return;
+		for (int id : effectIds)
+			copyValue(backupPath(guid), fxPath(guid, input), effectName(id));
+		RegistryHelper::deleteKey(key);
+	}
+
 	// Listens on the pipe the APO reports to (DeviceTestPipeName) while a test stream is opened on the device.
 	// Returns true if Windows really loaded the wanted APO stage there. Throws DeviceException if no stream opens.
 	bool apoLoads(DeviceAPOInfo& info, const std::wstring& guid)
@@ -227,6 +289,7 @@ int apoHelperMain(int argc, wchar_t** argv)
 			if (info.isInstalled())
 			{
 				info.uninstall();
+				restoreEffects(guid, info.isInput());
 				restartAudioService();
 			}
 			return 0;
@@ -322,10 +385,49 @@ int apoHelperMain(int argc, wchar_t** argv)
 			}
 		}
 
+		// Last resort: another effect on the device (driver or other software) is in the way.
+		// Remove them all from this device only and try again; they are put back if that does not help.
 		if (!works)
 		{
-			switchTo(original);
-			return 5;
+			auto removeApo = [&]() {
+				DeviceAPOInfo current;
+				if (current.load(guid) && current.isInstalled())
+					current.uninstall();
+			};
+			removeApo();
+			clearEffects(guid, check.isInput());
+
+			DeviceAPOInfo::InstallState state = original;
+			state.useOriginalAPOPreMix = false; // do not chain the removed effects behind ours
+			state.useOriginalAPOPostMix = false;
+			for (auto mode : {DeviceAPOInfo::INSTALL_SFX_EFX, DeviceAPOInfo::INSTALL_SFX_MFX, DeviceAPOInfo::INSTALL_LFX_GFX})
+			{
+				if (check.isInput() && mode == DeviceAPOInfo::INSTALL_SFX_MFX)
+					continue;
+				state.installMode = mode;
+				switchTo(state);
+				DeviceAPOInfo tested;
+				if (tested.load(guid))
+				{
+					try
+					{
+						works = apoLoads(tested, guid);
+					}
+					catch (DeviceException&)
+					{
+					}
+				}
+				if (works)
+					break;
+			}
+
+			if (!works)
+			{
+				removeApo();
+				restoreEffects(guid, check.isInput());
+				switchTo(original);
+				return 5;
+			}
 		}
 		RegistryHelper::writeValue(childKey(guid), verifiedValue, L"1");
 		return 0;
