@@ -32,6 +32,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 #include <vector>
 #include <fcntl.h>
 #include <io.h>
@@ -313,6 +315,18 @@ int wmain(int argc, wchar_t** argv)
 			fn((HANDLE)-4); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 	}
 
+	// Plug-in editors animate with ordinary Windows timers, which tick every ~15 ms or worse unless the
+	// process asks for 1 ms. Windows 11 also ignores that request for background processes unless told not to.
+	PROCESS_POWER_THROTTLING_STATE throttling = {};
+	throttling.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+	throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4; // 0x4 = ignore timer resolution
+	throttling.StateMask = 0; // both off
+	if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &throttling, sizeof(throttling)))
+	{
+		throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED; // older Windows does not know 0x4
+		SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &throttling, sizeof(throttling));
+	}
+	timeBeginPeriod(1);
 	CoInitializeEx(NULL, COINIT_MULTITHREADED);
 	_setmode(_fileno(stdout), _O_BINARY); // no CRLF translation: the protocol is LF terminated
 
