@@ -75,7 +75,7 @@ export class Store {
         return {
           ...base,
           ...st,
-          slots: Array.from({ length: SLOT_COUNT }, (_, i) => {
+          slots: Array.from({ length: Math.max(SLOT_COUNT, st.slots?.length ?? 0) }, (_, i) => {
             const sl = st.slots?.[i]
             return sl ? { ...sl, uid: sl.uid || newUid() } : emptySlot()
           })
@@ -114,7 +114,7 @@ export class Store {
   loadPreset(name: string): Pick<Strip, 'slots' | 'volumeDb'> | null {
     try {
       const p = JSON.parse(readFileSync(join(this.dir, 'presets', safeName(name) + '.json'), 'utf8'))
-      return { volumeDb: Number(p.volumeDb) || 0, slots: withUids(Array.from({ length: SLOT_COUNT }, (_, i) => p.slots?.[i] ?? emptySlot())) }
+      return { volumeDb: Number(p.volumeDb) || 0, slots: withUids(Array.from({ length: Math.max(SLOT_COUNT, p.slots?.length ?? 0) }, (_, i) => p.slots?.[i] ?? emptySlot())) }
     } catch {
       return null
     }

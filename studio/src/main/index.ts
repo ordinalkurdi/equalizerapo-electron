@@ -84,6 +84,15 @@ function createWindow(): void {
   }
 }
 
+// only one copy of the app: a second start brings the running window to the front and exits
+if (!app.requestSingleInstanceLock()) app.exit(0)
+app.on('second-instance', () => {
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+})
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   const store = new Store(dataDir)

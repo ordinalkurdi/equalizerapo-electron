@@ -74,6 +74,14 @@ export function FlStrip({ strip: s, index, selected, onSelect, onChange, onRenam
         <Fader value={s.volumeDb} onChange={(volumeDb) => onChange({ volumeDb })} title={`${s.volumeDb.toFixed(1)} dB (double-click = 0 dB)`} />
       </div>
 
+      <div className="fl-volume">
+        <span>{Math.round(10 ** (s.volumeDb / 20) * 100)}%</span>
+        <span>{s.volumeDb > 0 ? '+' : ''}{s.volumeDb.toFixed(1)} dB</span>
+        <button title="Reset volume to 100 % (0 dB)" disabled={s.volumeDb === 0} onClick={() => onChange({ volumeDb: 0 })}>
+          ↺
+        </button>
+      </div>
+
       <div className="fl-icons">
         <button className={`fl-icon${s.mono ? ' on' : ''}`} title="Mono" onClick={() => onChange({ mono: !s.mono })}>
           <Icon name="mono" size={13} />

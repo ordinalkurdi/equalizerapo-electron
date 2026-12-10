@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, EngineStatus, PhysicalDevice, Slot, Strip } from '../../shared/types'
-import { newStrip, swapSlots } from '../../shared/effects'
+import { emptySlot, newStrip, swapSlots } from '../../shared/effects'
 import type { VstPlugin } from '../../shared/plugins'
 import { setLevels } from './levelStore'
 import { FlRightPanel } from './components/FlRightPanel'
@@ -279,6 +279,7 @@ export function App(): ReactElement {
             if (old.type === 'vst' && (slot.type !== 'vst' || slot.uid !== old.uid)) void window.studio.closePanel(selected.id, old.uid)
             patchStrip(selected.id, (s) => ({ slots: s.slots.map((x, k) => (k === i ? slot : x)) }))
           }}
+          onAddSlot={() => selected && patchStrip(selected.id, (s) => ({ slots: [...s.slots, emptySlot()] }))}
           onSwapSlots={(a, b) => selected && patchStrip(selected.id, (s) => ({ slots: swapSlots(s.slots, a, b) }))}
           plugins={plugins}
           onRescanPlugins={async () => setPlugins(await window.studio.plugins(true))}

@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import type { PhysicalDevice, Slot, Strip } from '../../../shared/types'
 import { stripToConfig } from '../../../shared/configWriter'
 import type { VstPlugin } from '../../../shared/plugins'
@@ -20,6 +20,7 @@ interface Props {
   onPatch: (patch: Partial<Strip>) => void
   onOpenPanel: (index: number) => void
   onSwapSlots: (a: number, b: number) => void
+  onAddSlot: () => void
   plugins: VstPlugin[]
   onRescanPlugins: () => Promise<void>
 }
@@ -27,6 +28,7 @@ interface Props {
 export function FlRightPanel(p: Props): ReactElement {
   const { strip } = p
   const [open, setOpen] = useState<number | null>(null)
+  const lastListen = useRef('')
   const [showConfig, setShowConfig] = useState(false)
   const [delayOpen, setDelayOpen] = useState(false)
   const [dragFrom, setDragFrom] = useState<number | null>(null)
@@ -146,18 +148,39 @@ export function FlRightPanel(p: Props): ReactElement {
             plugins={p.plugins}
             onRescanPlugins={p.onRescanPlugins}
             onMove={(delta) => {
+              if (i + delta >= strip.slots.length) return
               p.onSwapSlots(i, i + delta)
               setOpen(open === i ? i + delta : open === i + delta ? i : open) // the open editor follows its slot
             }}
           />
         ))}
+        {strip && (
+          <button className="fl-addslot" disabled={strip.slots.length >= 32} onClick={p.onAddSlot}>
+            + Add slot
+          </button>
+        )}
       </div>
 
       <div className="fl-listen-label">Listen</div>
       <div className="fl-bottomrow">
-        <span className="fl-roundbtn big static">
+        <button
+          className={`fl-roundbtn big${strip?.listenId ? ' on' : ''}`}
+          title={strip?.listenId ? 'Stop listening' : 'Listen to this device'}
+          disabled={!strip || !strip.physicalId}
+          onClick={() => {
+            if (!strip) return
+            if (strip.listenId) {
+              lastListen.current = strip.listenId
+              p.onChooseListen(null)
+              return
+            }
+            const choices = outputs.filter((d) => !(strip.kind === 'output' && d.id === strip.physicalId))
+            const device = choices.find((d) => d.id === lastListen.current) ?? choices[0]
+            if (device) p.onChooseListen(device)
+          }}
+        >
           <Icon name="out" size={13} />
-        </span>
+        </button>
         <div className="fl-select grow">
           <select
             disabled={!strip || !strip.physicalId}

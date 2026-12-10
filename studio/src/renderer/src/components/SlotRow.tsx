@@ -3,7 +3,6 @@ import { useState } from 'react'
 import type { EffectType, Slot } from '../../../shared/types'
 import { EFFECTS, effectLabel, emptySlot, newUid } from '../../../shared/effects'
 import type { VstPlugin } from '../../../shared/plugins'
-import { SLOT_COUNT } from '../../../shared/types'
 import { slotLines } from '../../../shared/configWriter'
 import { DelayEditor, NoiseEditor, FileEditor, GraphicEditor, PeqEditor, PreampEditor, TextEditor } from './Editors'
 import { ContextMenu } from './ContextMenu'
@@ -211,7 +210,7 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
                   { label: 'Clear slot', onClick: clear },
                   { separator: true },
                   { label: 'Move up', onClick: () => onMove(-1), disabled: index === 0 },
-                  { label: 'Move down', onClick: () => onMove(1), disabled: index === SLOT_COUNT - 1 }
+                  { label: 'Move down', onClick: () => onMove(1) }
                 ]
           }
         />
