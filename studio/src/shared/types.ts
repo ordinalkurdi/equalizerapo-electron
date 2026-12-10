@@ -25,7 +25,7 @@ export interface ChannelEq {
   high: EqBand
 }
 
-export type EffectType = 'preamp' | 'peq' | 'graphic' | 'delay' | 'convolution' | 'vst' | 'copy' | 'custom'
+export type EffectType = 'preamp' | 'peq' | 'graphic' | 'delay' | 'convolution' | 'vst' | 'copy' | 'custom' | 'rnnoise'
 
 /** `uid` identifies a slot independent of its position: slots can be swapped while a plug-in panel is open */
 export type Slot = { enabled: boolean; uid: string } & (
@@ -37,6 +37,7 @@ export type Slot = { enabled: boolean; uid: string } & (
   | { type: 'convolution'; file: string }
   | { type: 'vst'; library: string; extra: string }
   | { type: 'copy'; expr: string }
+  | { type: 'rnnoise'; threshold: number; graceMs: number }
   | { type: 'custom'; line: string }
 )
 

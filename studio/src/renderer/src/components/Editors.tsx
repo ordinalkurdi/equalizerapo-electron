@@ -87,6 +87,20 @@ export function GraphicEditor({ slot, set }: { slot: Of<'graphic'>; set: Patch<O
   )
 }
 
+export function NoiseEditor({ slot, set }: { slot: Of<'rnnoise'>; set: Patch<Of<'rnnoise'>> }): ReactElement {
+  return (
+    <div className="editor row">
+      <label>
+        Voice threshold %{' '}
+        <input type="number" min={0} max={99} value={slot.threshold} onChange={(e) => set({ threshold: Number(e.target.value) })} />
+      </label>
+      <label>
+        Hold ms <input type="number" min={0} max={2000} step={50} value={slot.graceMs} onChange={(e) => set({ graceMs: Number(e.target.value) })} />
+      </label>
+    </div>
+  )
+}
+
 export function DelayEditor({ slot, set }: { slot: Of<'delay'>; set: Patch<Of<'delay'>> }): ReactElement {
   return (
     <div className="editor row">

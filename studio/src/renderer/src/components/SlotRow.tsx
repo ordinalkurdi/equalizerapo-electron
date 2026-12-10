@@ -5,7 +5,7 @@ import { EFFECTS, effectLabel, emptySlot, newUid } from '../../../shared/effects
 import type { VstPlugin } from '../../../shared/plugins'
 import { SLOT_COUNT } from '../../../shared/types'
 import { slotLines } from '../../../shared/configWriter'
-import { DelayEditor, FileEditor, GraphicEditor, PeqEditor, PreampEditor, TextEditor } from './Editors'
+import { DelayEditor, NoiseEditor, FileEditor, GraphicEditor, PeqEditor, PreampEditor, TextEditor } from './Editors'
 import { ContextMenu } from './ContextMenu'
 import { EffectMenu } from './EffectMenu'
 import { Icon } from './Icons'
@@ -85,6 +85,9 @@ export function SlotRow({ index, slot, open, panelOpen, onToggleOpen, onChange, 
         break
       case 'graphic':
         editor = <GraphicEditor slot={slot} set={set} />
+        break
+      case 'rnnoise':
+        editor = <NoiseEditor slot={slot} set={set} />
         break
       case 'delay':
         editor = <DelayEditor slot={slot} set={set} />

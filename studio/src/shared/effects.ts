@@ -40,6 +40,7 @@ export const EFFECTS: EffectInfo[] = [
     create: () => ({ type: 'peq', enabled: true, uid: newUid(), bands: [newBand({ freq: 100 }), newBand({ freq: 1000 }), newBand({ freq: 8000 })] })
   },
   { type: 'graphic', label: 'Graphic EQ (31 band)', create: () => ({ type: 'graphic', enabled: true, uid: newUid(), gains: GRAPHIC_FREQS.map(() => 0) }) },
+  { type: 'rnnoise', label: 'Noise suppression', create: () => ({ type: 'rnnoise', enabled: true, uid: newUid(), threshold: 50, graceMs: 200 }) },
   { type: 'delay', label: 'Delay', create: () => ({ type: 'delay', enabled: true, uid: newUid(), value: 10, unit: 'ms' }) },
   { type: 'convolution', label: 'Convolution (IR file)', create: () => ({ type: 'convolution', enabled: true, uid: newUid(), file: '' }) },
   { type: 'vst', label: 'VST plugin', create: () => ({ type: 'vst', enabled: true, uid: newUid(), library: '', extra: '' }) },

@@ -24,6 +24,8 @@ export function slotLines(slot: Slot): string[] {
       return slot.gains.some((g) => g !== 0)
         ? [`GraphicEQ: ${GRAPHIC_FREQS.map((f, i) => `${num(f, 1)} ${num(slot.gains[i] ?? 0, 1)}`).join('; ')}`]
         : []
+    case 'rnnoise':
+      return [`RNNoise: ${num(slot.threshold, 0)} ${num(slot.graceMs, 0)}`]
     case 'delay':
       return [`Delay: ${num(slot.value, 3)} ${slot.unit}`]
     case 'convolution':
