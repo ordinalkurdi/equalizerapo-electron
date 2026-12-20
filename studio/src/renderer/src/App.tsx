@@ -13,6 +13,7 @@ const uid = (): string => Math.random().toString(36).slice(2, 10)
 export function App(): ReactElement {
   const [state, setState] = useState<AppState | null>(null)
   const [devices, setDevices] = useState<PhysicalDevice[]>([])
+  const [asioDrivers, setAsioDrivers] = useState<string[]>([])
   const [presets, setPresets] = useState<string[]>([])
   const [plugins, setPlugins] = useState<VstPlugin[]>([])
   const [status, setStatus] = useState<EngineStatus | null>(null)
@@ -41,6 +42,7 @@ export function App(): ReactElement {
       loaded.current = true
     })
     void s.devices().then(setDevices)
+    void s.asioDrivers().then(setAsioDrivers)
     void s.presets().then(setPresets)
     void s.plugins().then(setPlugins)
     void s.status().then(setStatus)
@@ -160,9 +162,10 @@ export function App(): ReactElement {
     }
   }
 
-  /** choosing a listen output plays the strip's processed sound on it */
-  const chooseListen = async (s: Strip, dev: PhysicalDevice | null): Promise<void> => {
-    const next: Strip = { ...s, listenId: dev?.id ?? '', listenName: dev?.name ?? '' }
+  /** choosing a listen output plays the strip's processed sound on it (`asio`: directly on an ASIO driver) */
+  const chooseListen = async (s: Strip, dev: PhysicalDevice | null, asio: boolean): Promise<void> => {
+    if (asio) void window.studio.asioDrivers().then(setAsioDrivers) // pick up a driver installed meanwhile
+    const next: Strip = { ...s, listenId: dev?.id ?? '', listenName: dev?.name ?? '', listenAsio: asio }
     const nextState: AppState = { strips: strips.map((x) => (x.id === s.id ? next : x)), selected: state!.selected }
     setState(nextState)
     await window.studio.saveState(nextState)
@@ -170,7 +173,7 @@ export function App(): ReactElement {
     if (!r.ok) {
       flash(r.error ?? 'Could not start listening')
       patchStrip(s.id, { listenId: '', listenName: '' })
-    } else if (dev) flash(`Listening to "${s.name}" on "${dev.name}".`)
+    } else if (dev) flash(`Listening to "${s.name}" on "${dev.name}"${asio ? ' (ASIO)' : ''}.`)
   }
 
   const openPanel = async (s: Strip, slotIndex: number): Promise<void> => {
@@ -306,7 +309,8 @@ export function App(): ReactElement {
           onSwapSlots={(a, b) => selected && patchStrip(selected.id, (s) => ({ slots: swapSlots(s.slots, a, b) }))}
           plugins={plugins}
           onRescanPlugins={async () => setPlugins(await window.studio.plugins(true))}
-          onChooseListen={(d) => selected && void chooseListen(selected, d)}
+          asioDrivers={asioDrivers}
+          onChooseListen={(d, asio) => selected && void chooseListen(selected, d, asio)}
           onPatch={(patch) => selected && patchStrip(selected.id, patch)}
           onOpenPanel={(i) => selected && void openPanel(selected, i)}
         />

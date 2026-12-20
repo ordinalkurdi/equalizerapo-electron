@@ -54,6 +54,15 @@ export class Controller extends EventEmitter {
     return this.engine.devices()
   }
 
+  /** installed ASIO drivers; an engine that does not know them (older build) just has none */
+  async asioDrivers(): Promise<string[]> {
+    try {
+      return await this.engine.asioDrivers()
+    } catch {
+      return []
+    }
+  }
+
   async status(): Promise<EngineStatus> {
     return { engine: this.engine.kind, message: this.crashed ? 'The audio engine stopped - restart the app' : '' }
   }
@@ -163,7 +172,13 @@ export class Controller extends EventEmitter {
     await this.release(strip.id)
     if (!strip.physicalId || !strip.listenId) return { ok: true }
     try {
-      await this.engine.listen({ stripId: strip.id, sourceId: strip.physicalId, sourceIsCapture: strip.kind === 'input', targetId: strip.listenId })
+      await this.engine.listen({
+        stripId: strip.id,
+        sourceId: strip.physicalId,
+        sourceIsCapture: strip.kind === 'input',
+        targetId: strip.listenId,
+        asio: strip.listenAsio === true
+      })
       return { ok: true }
     } catch (e) {
       return { ok: false, error: (e as Error).message }

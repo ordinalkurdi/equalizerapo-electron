@@ -56,6 +56,17 @@ describe('NativeEngine (line protocol)', () => {
       e.dispose()
     }
   })
+  it('lists ASIO drivers and listens on one (no feedback check: it is not a Windows output)', async () => {
+    const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
+    try {
+      expect(await e.asioDrivers()).toEqual(['Fake ASIO'])
+      // the same id as the source would be refused on WASAPI, but an ASIO driver name is not a device id
+      await e.listen({ stripId: 's1', sourceId: 'o1', sourceIsCapture: false, targetId: 'o1', asio: true })
+      await expect(e.listen({ stripId: 's1', sourceId: 'o1', sourceIsCapture: false, targetId: 'missing-driver', asio: true })).rejects.toThrow('not installed')
+    } finally {
+      e.dispose()
+    }
+  })
   it('APO status, install and a refused install', async () => {
     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
     try {
@@ -331,6 +342,18 @@ describe('Controller: listen', () => {
     const m = strip('l2', 'input', 'in-mic')
     m.listenId = 'out-speakers'
     expect(await c.listen(m)).toEqual({ ok: true })
+    c.dispose()
+  })
+  it('listens directly on an ASIO driver when the strip says so', async () => {
+    const c = new Controller(new MockEngine(), tmp())
+    expect(await c.asioDrivers()).toContain('ASIO4ALL v2')
+    const s = strip('l3', 'output', 'out-speakers')
+    s.listenId = 'ASIO4ALL v2'
+    s.listenAsio = true
+    expect(await c.listen(s)).toEqual({ ok: true })
+    s.listenAsio = false // the same name as a Windows output id would be unknown, but the feedback rule only guards real devices
+    s.listenId = 'out-speakers'
+    expect((await c.listen(s)).error).toMatch(/feed back/)
     c.dispose()
   })
   it('plug-in panel events are passed on', async () => {

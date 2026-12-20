@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include "ListenStream.h"
+#include "AsioDriver.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -97,6 +98,62 @@ std::vector<EndpointInfo> listEndpoints(bool capture)
 	return result;
 }
 
+std::vector<std::wstring> listAsioDriverNames()
+{
+	std::vector<std::wstring> names;
+	for (const AsioDriverInfo& d : listAsioDrivers())
+		names.push_back(d.name);
+	return names;
+}
+
+namespace
+{
+	// ASIO callbacks carry no user pointer, and nearly all drivers allow one client only: one active stream.
+	std::atomic<ListenStream*> g_asioOwner{nullptr};
+}
+
+// the callbacks are plain functions, so they get access through this friend
+struct AsioCallbacks
+{
+	static void __cdecl bufferSwitch(long index, asio::ASIOBool)
+	{
+		ListenStream* s = g_asioOwner.load(std::memory_order_acquire);
+		if (s)
+			s->asioFill(index);
+	}
+	static void __cdecl sampleRateDidChange(asio::ASIOSampleRate)
+	{
+		ListenStream* s = g_asioOwner.load(std::memory_order_acquire);
+		if (s)
+			s->asioReset = true; // the rate we resample to is no longer right: reconnect
+	}
+	static long __cdecl message(long selector, long value, void*, double*)
+	{
+		ListenStream* s = g_asioOwner.load(std::memory_order_acquire);
+		switch (selector)
+		{
+		case asio::kAsioSelectorSupported:
+			return (value == asio::kAsioEngineVersion || value == asio::kAsioResetRequest || value == asio::kAsioResyncRequest ||
+					   value == asio::kAsioLatenciesChanged)
+				? 1
+				: 0;
+		case asio::kAsioEngineVersion:
+			return 2;
+		case asio::kAsioResetRequest:
+		case asio::kAsioBufferSizeChange:
+			if (s)
+				s->asioReset = true; // handled by the ASIO thread, never inside the callback
+			return 1;
+		case asio::kAsioResyncRequest:
+		case asio::kAsioLatenciesChanged:
+			return 1;
+		default: // kAsioSupportsTimeInfo / TimeCode: no, so only bufferSwitch() is called
+			return 0;
+		}
+	}
+	static void* __cdecl bufferSwitchTimeInfo(void*, long, asio::ASIOBool) { return nullptr; }
+};
+
 ListenStream::ListenStream()
 {
 }
@@ -112,6 +169,8 @@ bool ListenStream::start(const ListenOptions& opts, std::wstring& error)
 	options = opts;
 	lost = false;
 	running = true;
+	nominalRatio = 1.0;
+	asioReset = false;
 
 	// 1) source side: opens the microphone / the loopback of the playback device and reads its format
 	std::promise<std::wstring> captureReady;
@@ -127,7 +186,10 @@ bool ListenStream::start(const ListenOptions& opts, std::wstring& error)
 	// 2) target side: opens the output device with the same format
 	std::promise<std::wstring> renderReady;
 	std::future<std::wstring> renderResult = renderReady.get_future();
-	renderThread = std::thread(&ListenStream::renderLoop, this, &renderReady);
+	if (options.asioDriver.empty())
+		renderThread = std::thread(&ListenStream::renderLoop, this, &renderReady);
+	else
+		renderThread = std::thread(&ListenStream::asioLoop, this, &renderReady);
 	error = renderResult.get();
 	if (!error.empty())
 	{
@@ -325,6 +387,202 @@ void ListenStream::renderLoop(std::promise<std::wstring>* ready)
 	CloseHandle(renderEvent);
 }
 
+// ASIO output. Every call into the driver happens on this one thread: most drivers are apartment threaded and
+// expect a message pump, so it is an STA thread that pumps messages while the stream runs. The driver calls
+// bufferSwitch() on its own audio thread, which pulls from the same ring as the WASAPI render loop.
+void ListenStream::asioLoop(std::promise<std::wstring>* ready)
+{
+	struct StaScope
+	{
+		StaScope() { hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED); }
+		~StaScope() { if (SUCCEEDED(hr)) CoUninitialize(); }
+		HRESULT hr;
+	} com;
+
+	bool reported = false;
+	auto fail = [&](const std::wstring& text) {
+		if (!reported)
+			ready->set_value(text);
+		reported = true;
+	};
+
+	// only one stream can own the driver callbacks
+	ListenStream* expected = nullptr;
+	if (!g_asioOwner.compare_exchange_strong(expected, this))
+		return fail(L"An ASIO driver is already in use by another strip. Stop that Listen first.");
+
+	asio::IASIO* drv = nullptr;
+	bool buffersCreated = false;
+	bool started = false;
+
+	auto cleanup = [&]() {
+		if (drv)
+		{
+			if (started)
+				drv->stop();
+			if (buffersCreated)
+				drv->disposeBuffers();
+		}
+		g_asioOwner.store(nullptr, std::memory_order_release); // no callback can arrive any more
+		if (drv)
+			drv->Release();
+		drv = nullptr;
+		asioDriverPtr = nullptr;
+	};
+
+	CLSID clsid{};
+	bool found = false;
+	for (const AsioDriverInfo& d : listAsioDrivers())
+		if (_wcsicmp(d.name.c_str(), options.asioDriver.c_str()) == 0)
+		{
+			clsid = d.clsid;
+			found = true;
+			break;
+		}
+	if (!found)
+	{
+		cleanup();
+		return fail(L"The ASIO driver \"" + options.asioDriver + L"\" is not installed (or not for this 32/64 bit version).");
+	}
+
+	// the CLSID of an ASIO driver doubles as its interface id
+	if (FAILED(CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER, clsid, (void**)&drv)) || !drv)
+	{
+		cleanup();
+		return fail(L"Can't load the ASIO driver \"" + options.asioDriver + L"\".");
+	}
+	if (!drv->init(GetDesktopWindow()))
+	{
+		char text[128] = {};
+		drv->getErrorMessage(text);
+		std::wstring msg = L"The ASIO driver \"" + options.asioDriver + L"\" could not start";
+		if (text[0])
+		{
+			wchar_t wide[160] = {};
+			MultiByteToWideChar(CP_ACP, 0, text, -1, wide, 159);
+			msg += L": " + std::wstring(wide);
+		}
+		else
+			msg += L" (is its device connected / not used by another program?).";
+		cleanup();
+		return fail(msg);
+	}
+
+	long inCh = 0, outCh = 0;
+	if (drv->getChannels(&inCh, &outCh) != asio::ASE_OK || outCh < 1)
+	{
+		cleanup();
+		return fail(L"The ASIO driver has no output channels.");
+	}
+
+	// follow the rate of the source if the driver can run at it, otherwise resample to the driver's rate
+	asio::ASIOSampleRate rate = 0;
+	drv->getSampleRate(&rate);
+	if (std::fabs(rate - (double)sampleRate) > 0.5 && drv->canSampleRate((asio::ASIOSampleRate)sampleRate) == asio::ASE_OK)
+	{
+		drv->setSampleRate((asio::ASIOSampleRate)sampleRate);
+		drv->getSampleRate(&rate);
+	}
+	if (rate < 8000.0)
+	{
+		cleanup();
+		return fail(L"The ASIO driver reports no valid sample rate.");
+	}
+
+	long minSize = 0, maxSize = 0, preferred = 0, granularity = 0;
+	if (drv->getBufferSize(&minSize, &maxSize, &preferred, &granularity) != asio::ASE_OK || preferred < 1)
+	{
+		cleanup();
+		return fail(L"Can't read the buffer size of the ASIO driver.");
+	}
+
+	// a mono source is played on both of the first two outputs
+	asioChannels = (unsigned)(std::min)((long)(std::max)(channels, 2u), outCh);
+	asioBufferInfos.assign(sizeof(asio::ASIOBufferInfo) * asioChannels, 0);
+	asio::ASIOBufferInfo* infos = reinterpret_cast<asio::ASIOBufferInfo*>(asioBufferInfos.data());
+	asioTypes.assign(asioChannels, 0);
+	for (unsigned i = 0; i < asioChannels; i++)
+	{
+		infos[i].isInput = asio::ASIOFalse;
+		infos[i].channelNum = (long)i;
+		asio::ASIOChannelInfo ci = {};
+		ci.channel = (long)i;
+		ci.isInput = asio::ASIOFalse;
+		if (drv->getChannelInfo(&ci) != asio::ASE_OK || !asio::isSupportedSampleType(ci.type))
+		{
+			cleanup();
+			return fail(L"The ASIO driver uses a sample format this program can't play (sample type " + std::to_wstring(ci.type) + L").");
+		}
+		asioTypes[i] = ci.type;
+	}
+
+	static asio::ASIOCallbacks callbacks;
+	callbacks.bufferSwitch = &AsioCallbacks::bufferSwitch;
+	callbacks.sampleRateDidChange = &AsioCallbacks::sampleRateDidChange;
+	callbacks.asioMessage = &AsioCallbacks::message;
+	callbacks.bufferSwitchTimeInfo = &AsioCallbacks::bufferSwitchTimeInfo;
+
+	// State the callbacks read: set before the driver can call us.
+	asioBufferFrames = (unsigned)preferred;
+	asioScratch.assign((size_t)asioBufferFrames * channels, 0.0f);
+	nominalRatio = (double)sampleRate / rate;
+	// An ASIO callback pulls a whole buffer at once, so keep at least three buffers in the ring
+	targetFrames = (std::max)((double)sampleRate * options.latencyMs / 1000.0, 3.0 * asioBufferFrames * nominalRatio);
+	primed = false;
+	asioDriverPtr = drv;
+	g_asioOwner.store(this, std::memory_order_release);
+
+	if (drv->createBuffers(infos, (long)asioChannels, preferred, &callbacks) != asio::ASE_OK)
+	{
+		cleanup();
+		return fail(L"The ASIO driver refused to create its buffers (is it in use by another program?).");
+	}
+	buffersCreated = true;
+	asioOutputReady = drv->outputReady() == asio::ASE_OK;
+
+	if (drv->start() != asio::ASE_OK)
+	{
+		cleanup();
+		return fail(L"The ASIO driver could not start streaming.");
+	}
+	started = true;
+	fail(L""); // ready
+
+	while (running && !asioReset)
+	{
+		MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+		MSG msg;
+		while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+		{
+			TranslateMessage(&msg);
+			DispatchMessageW(&msg);
+		}
+	}
+	if (asioReset && running)
+		lost = true; // the driver asked for a reset (device unplugged / settings changed): the app reconnects
+
+	cleanup();
+}
+
+// One ASIO block: pulls output-rate frames from the ring and writes them to the driver's buffers.
+void ListenStream::asioFill(long bufferIndex)
+{
+	if (bufferIndex < 0 || bufferIndex > 1 || asioScratch.empty())
+		return;
+
+	fillRender(asioScratch.data(), asioBufferFrames);
+
+	asio::ASIOBufferInfo* infos = reinterpret_cast<asio::ASIOBufferInfo*>(asioBufferInfos.data());
+	for (unsigned ch = 0; ch < asioChannels; ch++)
+	{
+		const unsigned src = ch < channels ? ch : 0; // mono: both outputs get channel 0
+		asio::convertToAsio(asioScratch.data() + src, channels, infos[ch].buffers[bufferIndex], asioTypes[ch], asioBufferFrames);
+	}
+
+	if (asioOutputReady && asioDriverPtr)
+		static_cast<asio::IASIO*>(asioDriverPtr)->outputReady();
+}
+
 // Pulls frames from the ring. The two devices run on different clocks, so the read speed is nudged by up to
 // +-0.4 % depending on the ring fill level (linear interpolation) to keep the latency constant.
 void ListenStream::fillRender(float* dst, unsigned frames)
@@ -352,7 +610,7 @@ void ListenStream::fillRender(float* dst, unsigned frames)
 
 	double err = (fill - targetFrames) / targetFrames;
 	err = (std::max)(-1.0, (std::min)(1.0, err));
-	const double ratio = 1.0 + err * 0.004;
+	const double ratio = nominalRatio * (1.0 + err * 0.004);
 
 	unsigned i = 0;
 	for (; i < frames; i++)

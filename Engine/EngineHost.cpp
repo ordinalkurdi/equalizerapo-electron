@@ -13,8 +13,11 @@
 //   apostatus <endpointId>                    is the Equalizer APO installed on this device? -> registered, installed, configPath
 //   apoinstall <endpointId> <configDir>       install the APO on the device (UAC prompt), config folder = configDir
 //   apouninstall <endpointId>                 remove it again (UAC prompt)
-//   listen <stripId> <sourceId> <sourceIsCapture 0|1> <targetId> [<latencyMs>]
-//                                             play the (APO processed) signal of a device on another output
+//   asiodrivers                               installed ASIO drivers -> drivers:["name",...]
+//   listen <stripId> <sourceId> <sourceIsCapture 0|1> <targetId> [<latencyMs> [<backend wasapi|asio>]]
+//                                             play the (APO processed) signal of a device on another output.
+//                                             backend asio: targetId is the name of an ASIO driver and the signal is
+//                                             played directly on its outputs (latencyMs 0 = default 40)
 //   unlisten <stripId>
 //   panel <stripId> <slotKey> <library> <extra> <ownerHwnd> <sourceId> <sourceIsCapture 0|1> <listenId>
 //                                             open the window of a VST plug-in (extra = options after Library "...").
@@ -202,6 +205,13 @@ void handle(const std::vector<std::string>& p)
 					",\"kind\":" + (e.capture ? "\"input\"" : "\"output\"") + "}";
 		reply(id, true, "\"devices\":[" + list + "]");
 	}
+	else if (cmd == "asiodrivers")
+	{
+		std::string list;
+		for (const std::wstring& name : eapo::listAsioDriverNames())
+			list += (list.empty() ? "" : ",") + jsonString(toUtf8(name));
+		reply(id, true, "\"drivers\":[" + list + "]");
+	}
 	else if (cmd == "apostatus" && p.size() >= 3)
 	{
 		eapo::ApoStatus st = eapo::apoStatus(fromUtf8(p[2]));
@@ -242,13 +252,17 @@ void handle(const std::vector<std::string>& p)
 		eapo::ListenOptions o;
 		o.sourceDeviceId = fromUtf8(p[3]);
 		o.sourceIsCapture = p[4] == "1";
-		o.targetDeviceId = fromUtf8(p[5]);
-		if (!o.sourceIsCapture && o.sourceDeviceId == o.targetDeviceId)
+		const bool useAsio = p.size() >= 8 && p[7] == "asio";
+		if (useAsio)
+			o.asioDriver = fromUtf8(p[5]);
+		else
+			o.targetDeviceId = fromUtf8(p[5]);
+		if (!useAsio && !o.sourceIsCapture && o.sourceDeviceId == o.targetDeviceId)
 		{
 			fail(id, "Choose a different output than the device itself (that would feed back).");
 			return;
 		}
-		if (p.size() >= 7)
+		if (p.size() >= 7 && atoi(p[6].c_str()) > 0)
 			o.latencyMs = (unsigned)(std::min)(500, (std::max)(10, atoi(p[6].c_str())));
 
 		Running r;

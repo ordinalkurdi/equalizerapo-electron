@@ -15,8 +15,10 @@ export interface ListenOptions {
   sourceId: string
   /** true: a microphone; false: loopback of a playback device */
   sourceIsCapture: boolean
-  /** the output device to listen on */
+  /** the output device to listen on; with `asio` the name of the ASIO driver */
   targetId: string
+  /** play directly on an ASIO driver (bypasses the Windows mixer) instead of a WASAPI output */
+  asio?: boolean
 }
 
 export interface PanelOptions {
@@ -49,6 +51,8 @@ export interface Engine extends EventEmitter {
   /** installs the APO on the device (administrator prompt), config folder = configDir */
   apoInstall(endpointId: string, configDir: string): Promise<void>
   apoUninstall(endpointId: string): Promise<void>
+  /** names of the installed ASIO drivers */
+  asioDrivers(): Promise<string[]>
   listen(options: ListenOptions): Promise<void>
   unlisten(stripId: string): Promise<void>
   /** opens the window of a VST plug-in in the engine process; resolves when it is open */

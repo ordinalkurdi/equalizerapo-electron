@@ -132,6 +132,18 @@ button { font: inherit; color: inherit; }
 .fl-roundbtn.big { width: 22px; height: 22px; }
 .fl-roundbtn.static { cursor: default; }
 
+/* ASIO switch next to the Listen button */
+.fl-asioswitch { display: flex; align-items: center; gap: 5px; flex: none; height: 22px; padding: 0 6px 0 4px; cursor: pointer;
+  background: var(--input); border: 1px solid var(--edge); color: #9aa4ab; font: inherit; font-size: 10px; letter-spacing: 0.05em; }
+.fl-asioswitch:hover:not(:disabled) { border-color: #5d6870; color: #dfe5e9; }
+.fl-asioswitch:disabled { opacity: 0.35; cursor: default; }
+.fl-asioknob { position: relative; width: 20px; height: 10px; border-radius: 5px; background: #14181b; border: 1px solid #4b545a; flex: none; }
+.fl-asioknob::after { content: ''; position: absolute; top: 1px; left: 1px; width: 6px; height: 6px; border-radius: 50%; background: #727b82; transition: left 0.12s, background 0.12s; }
+.fl-asioswitch.on { border-color: var(--led); color: var(--led); }
+.fl-asioswitch.on .fl-asioknob { border-color: var(--led); }
+.fl-asioswitch.on .fl-asioknob::after { left: 11px; background: var(--led); box-shadow: 0 0 5px #9be31a88; }
+html[data-theme='modern'] .fl-asioswitch { border-radius: 8px; min-height: 32px; }
+
 /* ---- slots ---- */
 .fl-slots { display: flex; flex-direction: column; gap: 1px; padding: 0; flex: none; }
 .fl-slot { background: var(--slot); position: relative; }

@@ -6,6 +6,9 @@
 //
 // The two devices run on different clocks, so the read speed is nudged slightly (linear interpolation)
 // to keep the latency constant.
+//
+// Output backends: WASAPI (shared mode, default) or an ASIO driver (asioDriver set). ASIO plays directly on the
+// driver's outputs, bypassing the Windows mixer; the driver's own sample rate is followed by resampling.
 #pragma once
 
 #include <atomic>
@@ -28,6 +31,9 @@ struct EndpointInfo
 	bool capture = false;
 };
 
+// Names of the installed ASIO drivers.
+std::vector<std::wstring> listAsioDriverNames();
+
 // All active playback (capture == false) or recording (capture == true) endpoints. Call from a COM-initialized thread.
 std::vector<EndpointInfo> listEndpoints(bool capture);
 
@@ -35,7 +41,8 @@ struct ListenOptions
 {
 	std::wstring sourceDeviceId;
 	bool sourceIsCapture = false; // false: loopback of a playback device
-	std::wstring targetDeviceId; // playback device to listen on
+	std::wstring targetDeviceId; // playback device to listen on (WASAPI)
+	std::wstring asioDriver; // name of an ASIO driver to listen on instead ('' = use targetDeviceId)
 	unsigned latencyMs = 40;
 };
 
@@ -57,6 +64,9 @@ public:
 private:
 	void captureLoop(std::promise<std::wstring>* ready);
 	void renderLoop(std::promise<std::wstring>* ready);
+	void asioLoop(std::promise<std::wstring>* ready);
+	void asioFill(long bufferIndex); // called by the driver on its own thread
+	friend struct AsioCallbacks;
 	void fillRender(float* dst, unsigned frames);
 
 	static constexpr unsigned kRingFrames = 1u << 15; // power of two
@@ -73,6 +83,17 @@ private:
 	unsigned sampleRate = 0;
 	unsigned renderBufferFrames = 0;
 	double targetFrames = 0.0;
+	double nominalRatio = 1.0; // source rate / output rate (1 for WASAPI: Windows converts)
+
+	// ASIO side (set by the ASIO thread before the driver starts, read by its callbacks)
+	void* asioDriverPtr = nullptr; // asio::IASIO*
+	std::vector<unsigned char> asioBufferInfos; // asio::ASIOBufferInfo[asioChannels]
+	std::vector<long> asioTypes;
+	unsigned asioChannels = 0;
+	unsigned asioBufferFrames = 0;
+	bool asioOutputReady = false;
+	std::vector<float> asioScratch;
+	std::atomic<bool> asioReset{false};
 
 	// single producer (capture thread) / single consumer (render thread) ring of interleaved float frames
 	std::vector<float> ring;
