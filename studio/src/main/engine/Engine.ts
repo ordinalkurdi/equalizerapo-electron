@@ -54,6 +54,8 @@ export interface Engine extends EventEmitter {
   /** names of the installed ASIO drivers */
   asioDrivers(): Promise<string[]>
   listen(options: ListenOptions): Promise<void>
+  /** live volume of a listen stream in dB (-60 or less = mute) */
+  setListenVolume(stripId: string, db: number): Promise<void>
   unlisten(stripId: string): Promise<void>
   /** opens the window of a VST plug-in in the engine process; resolves when it is open */
   openPanel(options: PanelOptions): Promise<void>

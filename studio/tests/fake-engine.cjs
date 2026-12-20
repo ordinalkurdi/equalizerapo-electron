@@ -6,6 +6,7 @@ rl.on('line', (line) => {
   const [id, cmd, ...a] = line.split('\t')
   const n = Number(id)
   if (cmd === 'devices') out({ id: n, ok: true, devices: [{ id: 'o1', name: 'Speakers', kind: 'output' }, { id: 'o2', name: 'Headphones', kind: 'output' }, { id: 'i1', name: 'Mic', kind: 'input' }] })
+  else if (cmd === 'listenvolume') out({ id: n, ok: true, gain: Number(a[1]) })
   else if (cmd === 'asiodrivers') out({ id: n, ok: true, drivers: ['Fake ASIO'] })
   else if (cmd === 'apostatus') out({ id: n, ok: true, registered: true, audioDgOk: true, installed: a[0] === 'installed', configPath: 'C:\\cfg' })
   else if (cmd === 'apoinstall') out(a[0] === 'refused' ? { id: n, ok: false, error: 'Administrator permission is needed' } : { id: n, ok: true })

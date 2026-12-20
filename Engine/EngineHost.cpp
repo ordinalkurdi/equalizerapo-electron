@@ -18,6 +18,7 @@
 //                                             play the (APO processed) signal of a device on another output.
 //                                             backend asio: targetId is the name of an ASIO driver and the signal is
 //                                             played directly on its outputs (latencyMs 0 = default 40)
+//   listenvolume <stripId> <gain>             linear gain of the listen stream (1 = unchanged, 0 = mute); live, no restart
 //   unlisten <stripId>
 //   panel <stripId> <slotKey> <library> <extra> <ownerHwnd> <sourceId> <sourceIsCapture 0|1> <listenId>
 //                                             open the window of a VST plug-in (extra = options after Library "...").
@@ -276,6 +277,16 @@ void handle(const std::vector<std::string>& p)
 		{
 			std::lock_guard<std::mutex> lock(streamsMutex);
 			streams[stripId] = std::move(r);
+		}
+		reply(id, true, "");
+	}
+	else if (cmd == "listenvolume" && p.size() >= 4)
+	{
+		{
+			std::lock_guard<std::mutex> lock(streamsMutex);
+			auto it = streams.find(p[2]);
+			if (it != streams.end())
+				it->second.stream->setVolume((float)atof(p[3].c_str()));
 		}
 		reply(id, true, "");
 	}

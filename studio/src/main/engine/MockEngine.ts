@@ -53,6 +53,10 @@ export class MockEngine extends EventEmitter implements Engine {
     this.apoDevices.delete(endpointId)
   }
 
+  async setListenVolume(): Promise<void> {
+    /* nothing to hear in the mock */
+  }
+
   async asioDrivers(): Promise<string[]> {
     return ['FL Studio ASIO', 'ASIO4ALL v2', 'Focusrite USB ASIO']
   }

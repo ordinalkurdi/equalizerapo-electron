@@ -100,6 +100,11 @@ export class NativeEngine extends EventEmitter implements Engine {
     await this.request('listen', o.stripId, o.sourceId, o.sourceIsCapture ? '1' : '0', o.targetId, '0', o.asio ? 'asio' : 'wasapi')
   }
 
+  async setListenVolume(stripId: string, db: number): Promise<void> {
+    const gain = db <= -60 ? 0 : Math.pow(10, db / 20)
+    await this.request('listenvolume', stripId, gain.toFixed(5))
+  }
+
   async asioDrivers(): Promise<string[]> {
     const r = await this.request('asiodrivers')
     return Array.isArray(r.drivers) ? r.drivers.map(String) : []

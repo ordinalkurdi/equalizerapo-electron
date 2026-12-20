@@ -310,6 +310,11 @@ export function App(): ReactElement {
           plugins={plugins}
           onRescanPlugins={async () => setPlugins(await window.studio.plugins(true))}
           asioDrivers={asioDrivers}
+          onListenVolume={(db) => {
+            if (!selected) return
+            patchStrip(selected.id, { listenVolumeDb: db })
+            void window.studio.listenVolume(selected.id, db)
+          }}
           onChooseListen={(d, asio) => selected && void chooseListen(selected, d, asio)}
           onPatch={(patch) => selected && patchStrip(selected.id, patch)}
           onOpenPanel={(i) => selected && void openPanel(selected, i)}

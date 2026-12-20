@@ -637,6 +637,21 @@ void ListenStream::fillRender(float* dst, unsigned frames)
 	if (i < frames)
 		std::memset(dst + (size_t)i * channels, 0, (size_t)(frames - i) * channels * sizeof(float));
 
+	// listen volume: linear ramp from the previous gain to the current one over this block
+	const float targetGain = volume.load(std::memory_order_relaxed);
+	if (targetGain != 1.0f || gainNow != 1.0f)
+	{
+		const float step = (targetGain - gainNow) / (float)frames;
+		float g = gainNow;
+		for (unsigned k = 0; k < frames; k++)
+		{
+			g += step;
+			for (unsigned c = 0; c < channels; c++)
+				dst[(size_t)k * channels + c] *= g;
+		}
+		gainNow = targetGain;
+	}
+
 	readPos.store(readFrame, std::memory_order_release);
 }
 }

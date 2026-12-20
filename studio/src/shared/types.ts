@@ -53,6 +53,8 @@ export interface Strip {
   listenName: string
   /** true: `listenId` is the name of an ASIO driver and the strip is played directly on it (missing = false: WASAPI output) */
   listenAsio?: boolean
+  /** volume of the Listen output in dB (missing = 0); only the monitor, never the effects chain */
+  listenVolumeDb?: number
   preset: string
   volumeDb: number
   muted: boolean
@@ -118,6 +120,8 @@ export interface StudioApi {
   listen(strip: Strip): Promise<AssignResult>
   /** names of the ASIO drivers installed on this PC (empty without Windows / ASIO) */
   asioDrivers(): Promise<string[]>
+  /** changes the volume of a running Listen stream (dB) */
+  listenVolume(stripId: string, db: number): Promise<void>
   release(stripId: string): Promise<void>
   presets(): Promise<string[]>
   savePreset(name: string, strip: Strip): Promise<boolean>

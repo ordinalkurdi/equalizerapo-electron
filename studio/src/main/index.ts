@@ -121,6 +121,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('devices', () => controller.devices())
   ipcMain.handle('asioDrivers', () => controller.asioDrivers())
+  ipcMain.handle('listenVolume', (_e, id: string, db: number) => controller.setListenVolume(id, db))
   ipcMain.handle('status', () => controller.status())
   ipcMain.handle('assign', (_e, strip: Strip) => controller.assign(strip))
   ipcMain.handle('listen', (_e, strip: Strip) => controller.listen(strip))

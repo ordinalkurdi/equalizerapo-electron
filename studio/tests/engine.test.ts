@@ -67,6 +67,16 @@ describe('NativeEngine (line protocol)', () => {
       e.dispose()
     }
   })
+  it('changes the listen volume live (dB -> linear gain, -60 = mute)', async () => {
+    const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
+    try {
+      await expect(e.setListenVolume('s1', 0)).resolves.toBeUndefined()
+      await expect(e.setListenVolume('s1', -6)).resolves.toBeUndefined()
+      await expect(e.setListenVolume('s1', -60)).resolves.toBeUndefined()
+    } finally {
+      e.dispose()
+    }
+  })
   it('APO status, install and a refused install', async () => {
     const e = new NativeEngine(join(__dirname, 'fake-engine.cjs'))
     try {
@@ -354,6 +364,20 @@ describe('Controller: listen', () => {
     s.listenAsio = false // the same name as a Windows output id would be unknown, but the feedback rule only guards real devices
     s.listenId = 'out-speakers'
     expect((await c.listen(s)).error).toMatch(/feed back/)
+    c.dispose()
+  })
+  it('sends the strip\'s listen volume when listening starts, and changes it live', async () => {
+    const calls: [string, number][] = []
+    const eng = new MockEngine()
+    eng.setListenVolume = async (id: string, db: number) => void calls.push([id, db])
+    const c = new Controller(eng, tmp())
+    const s = strip('l4', 'input', 'in-mic')
+    s.listenId = 'out-speakers'
+    s.listenVolumeDb = -12
+    expect(await c.listen(s)).toEqual({ ok: true })
+    expect(calls).toEqual([['l4', -12]])
+    await c.setListenVolume('l4', -3)
+    expect(calls[1]).toEqual(['l4', -3])
     c.dispose()
   })
   it('plug-in panel events are passed on', async () => {

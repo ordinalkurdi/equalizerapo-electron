@@ -18,6 +18,8 @@ interface Props {
   onSlotChange: (index: number, slot: Slot) => void
   /** installed ASIO drivers (only shown while the strip's ASIO switch is on) */
   asioDrivers: string[]
+  /** volume of the Listen output in dB */
+  onListenVolume: (db: number) => void
   /** device = null stops listening; `asio` = the backend the choice belongs to (the switch flips it with device = null) */
   onChooseListen: (device: PhysicalDevice | null, asio: boolean) => void
   onPatch: (patch: Partial<Strip>) => void
@@ -44,6 +46,7 @@ export function FlRightPanel(p: Props): ReactElement {
   const outputs = p.devices.filter((d) => d.kind === 'output')
   const inputs = p.devices.filter((d) => d.kind === 'input')
   const asio = strip?.listenAsio === true
+  const listenVol = strip?.listenVolumeDb ?? 0
   // with the ASIO switch on, the choices are the ASIO drivers (id = name) instead of the Windows outputs
   const listenChoices: PhysicalDevice[] = asio
     ? p.asioDrivers.map((name) => ({ id: name, name, kind: 'output' as const }))
@@ -221,6 +224,22 @@ export function FlRightPanel(p: Props): ReactElement {
               ))}
           </select>
         </div>
+      </div>
+
+      <div className="fl-listenvol">
+        <span>Volume</span>
+        <input
+          type="range"
+          min={-60}
+          max={6}
+          step={0.5}
+          disabled={!strip?.listenId}
+          value={listenVol}
+          title="Volume of the Listen output (double-click = 0 dB). The effects and what applications hear are not changed."
+          onChange={(e) => p.onListenVolume(+e.target.value)}
+          onDoubleClick={() => p.onListenVolume(0)}
+        />
+        <span className="fl-listenvolval">{listenVol <= -60 ? 'mute' : `${listenVol > 0 ? '+' : ''}${listenVol.toFixed(1)} dB`}</span>
       </div>
 
       <button className="fl-configbtn" disabled={!strip} onClick={() => setShowConfig(!showConfig)}>

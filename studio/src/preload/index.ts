@@ -15,6 +15,7 @@ const api: StudioApi = {
   assign: (s) => ipcRenderer.invoke('assign', s),
   listen: (s) => ipcRenderer.invoke('listen', s),
   asioDrivers: () => ipcRenderer.invoke('asioDrivers'),
+  listenVolume: (id, db) => ipcRenderer.invoke('listenVolume', id, db),
   release: (id) => ipcRenderer.invoke('release', id),
   presets: () => ipcRenderer.invoke('presets'),
   savePreset: (n, s) => ipcRenderer.invoke('preset:save', n, s),

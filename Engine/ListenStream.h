@@ -58,6 +58,9 @@ public:
 	bool isRunning() const { return running.load() && !lost.load(); }
 	bool deviceLost() const { return lost.load(); } // one of the two devices was removed / changed
 
+	// Listen volume (linear gain, 1 = unchanged); changes are ramped over one block, so no clicks
+	void setVolume(float gain) { volume.store(gain < 0.0f ? 0.0f : gain, std::memory_order_relaxed); }
+
 	// Peak (0..1) of the signal since the last call, for the level meter
 	float takePeak() { return peak.exchange(0.0f); }
 
@@ -106,5 +109,7 @@ private:
 	bool primed = false;
 
 	std::atomic<float> peak{0.0f};
+	std::atomic<float> volume{1.0f};
+	float gainNow = 1.0f; // gain applied to the last frame (render / ASIO thread only)
 };
 }

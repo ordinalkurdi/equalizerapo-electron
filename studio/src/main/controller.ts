@@ -54,6 +54,15 @@ export class Controller extends EventEmitter {
     return this.engine.devices()
   }
 
+  /** volume of a running Listen stream; no stream / older engine = nothing to change */
+  async setListenVolume(stripId: string, db: number): Promise<void> {
+    try {
+      await this.engine.setListenVolume(stripId, db)
+    } catch {
+      /* not running */
+    }
+  }
+
   /** installed ASIO drivers; an engine that does not know them (older build) just has none */
   async asioDrivers(): Promise<string[]> {
     try {
@@ -179,6 +188,7 @@ export class Controller extends EventEmitter {
         targetId: strip.listenId,
         asio: strip.listenAsio === true
       })
+      await this.setListenVolume(strip.id, strip.listenVolumeDb ?? 0)
       return { ok: true }
     } catch (e) {
       return { ok: false, error: (e as Error).message }
