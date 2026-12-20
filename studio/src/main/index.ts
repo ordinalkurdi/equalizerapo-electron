@@ -120,6 +120,7 @@ app.whenReady().then(async () => {
     await shell.openPath(dataDir)
   })
   ipcMain.handle('devices', () => controller.devices())
+  ipcMain.handle('asioDrivers', () => controller.asioDrivers())
   ipcMain.handle('status', () => controller.status())
   ipcMain.handle('assign', (_e, strip: Strip) => controller.assign(strip))
   ipcMain.handle('listen', (_e, strip: Strip) => controller.listen(strip))

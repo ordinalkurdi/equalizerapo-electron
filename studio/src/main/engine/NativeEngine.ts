@@ -96,7 +96,13 @@ export class NativeEngine extends EventEmitter implements Engine {
   }
 
   async listen(o: ListenOptions): Promise<void> {
-    await this.request('listen', o.stripId, o.sourceId, o.sourceIsCapture ? '1' : '0', o.targetId)
+    // latency 0 = engine default; the backend goes last, so an older engine just plays on the WASAPI output
+    await this.request('listen', o.stripId, o.sourceId, o.sourceIsCapture ? '1' : '0', o.targetId, '0', o.asio ? 'asio' : 'wasapi')
+  }
+
+  async asioDrivers(): Promise<string[]> {
+    const r = await this.request('asiodrivers')
+    return Array.isArray(r.drivers) ? r.drivers.map(String) : []
   }
 
   async unlisten(stripId: string): Promise<void> {

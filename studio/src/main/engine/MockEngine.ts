@@ -53,8 +53,12 @@ export class MockEngine extends EventEmitter implements Engine {
     this.apoDevices.delete(endpointId)
   }
 
+  async asioDrivers(): Promise<string[]> {
+    return ['FL Studio ASIO', 'ASIO4ALL v2', 'Focusrite USB ASIO']
+  }
+
   async listen(o: ListenOptions): Promise<void> {
-    if (!o.sourceIsCapture && o.sourceId === o.targetId) throw new Error('Choose a different output than the device itself (that would feed back).')
+    if (!o.asio && !o.sourceIsCapture && o.sourceId === o.targetId) throw new Error('Choose a different output than the device itself (that would feed back).')
     this.listening.add(o.stripId)
   }
 

@@ -6,12 +6,14 @@ rl.on('line', (line) => {
   const [id, cmd, ...a] = line.split('\t')
   const n = Number(id)
   if (cmd === 'devices') out({ id: n, ok: true, devices: [{ id: 'o1', name: 'Speakers', kind: 'output' }, { id: 'o2', name: 'Headphones', kind: 'output' }, { id: 'i1', name: 'Mic', kind: 'input' }] })
+  else if (cmd === 'asiodrivers') out({ id: n, ok: true, drivers: ['Fake ASIO'] })
   else if (cmd === 'apostatus') out({ id: n, ok: true, registered: true, audioDgOk: true, installed: a[0] === 'installed', configPath: 'C:\\cfg' })
   else if (cmd === 'apoinstall') out(a[0] === 'refused' ? { id: n, ok: false, error: 'Administrator permission is needed' } : { id: n, ok: true })
   else if (cmd === 'apouninstall') out({ id: n, ok: true })
   else if (cmd === 'listen') {
-    // listen <stripId> <sourceId> <sourceIsCapture> <targetId>
-    if (a[1] === a[3] && a[2] === '0') return out({ id: n, ok: false, error: 'Choose a different output than the device itself (that would feed back).' })
+    // listen <stripId> <sourceId> <sourceIsCapture> <targetId> <latencyMs> <backend>
+    if (a[5] === 'asio' && a[3] === 'missing-driver') return out({ id: n, ok: false, error: 'The ASIO driver \"missing-driver\" is not installed' })
+    if (a[1] === a[3] && a[2] === '0' && a[5] !== 'asio') return out({ id: n, ok: false, error: 'Choose a different output than the device itself (that would feed back).' })
     out({ id: n, ok: true })
     out({ event: 'levels', v: { [a[0]]: 0.5 } })
     if (a[0] === 'lost-me') out({ event: 'lost', stripId: a[0] })

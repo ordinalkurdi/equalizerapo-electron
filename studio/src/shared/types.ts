@@ -51,6 +51,8 @@ export interface Strip {
   physicalName: string
   listenId: string // output device to listen on ('' = off)
   listenName: string
+  /** true: `listenId` is the name of an ASIO driver and the strip is played directly on it (missing = false: WASAPI output) */
+  listenAsio?: boolean
   preset: string
   volumeDb: number
   muted: boolean
@@ -114,6 +116,8 @@ export interface StudioApi {
   assign(strip: Strip): Promise<AssignResult>
   /** starts / stops listening to the strip on its listen output */
   listen(strip: Strip): Promise<AssignResult>
+  /** names of the ASIO drivers installed on this PC (empty without Windows / ASIO) */
+  asioDrivers(): Promise<string[]>
   release(stripId: string): Promise<void>
   presets(): Promise<string[]>
   savePreset(name: string, strip: Strip): Promise<boolean>

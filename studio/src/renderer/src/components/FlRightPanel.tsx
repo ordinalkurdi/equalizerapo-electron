@@ -16,7 +16,10 @@ interface Props {
   onApply: () => void
   onChooseDevice: (device: PhysicalDevice | null) => void
   onSlotChange: (index: number, slot: Slot) => void
-  onChooseListen: (device: PhysicalDevice | null) => void
+  /** installed ASIO drivers (only shown while the strip's ASIO switch is on) */
+  asioDrivers: string[]
+  /** device = null stops listening; `asio` = the backend the choice belongs to (the switch flips it with device = null) */
+  onChooseListen: (device: PhysicalDevice | null, asio: boolean) => void
   onPatch: (patch: Partial<Strip>) => void
   onOpenPanel: (index: number) => void
   onSwapSlots: (a: number, b: number) => void
@@ -40,6 +43,11 @@ export function FlRightPanel(p: Props): ReactElement {
 
   const outputs = p.devices.filter((d) => d.kind === 'output')
   const inputs = p.devices.filter((d) => d.kind === 'input')
+  const asio = strip?.listenAsio === true
+  // with the ASIO switch on, the choices are the ASIO drivers (id = name) instead of the Windows outputs
+  const listenChoices: PhysicalDevice[] = asio
+    ? p.asioDrivers.map((name) => ({ id: name, name, kind: 'output' as const }))
+    : outputs
   const win = (a: 'minimize' | 'maximize' | 'close'): void => void window.studio.windowControl(a)
 
   return (
@@ -163,26 +171,49 @@ export function FlRightPanel(p: Props): ReactElement {
             if (!strip) return
             if (strip.listenId) {
               lastListen.current = strip.listenId
-              p.onChooseListen(null)
+              p.onChooseListen(null, asio)
               return
             }
-            const choices = outputs.filter((d) => !(strip.kind === 'output' && d.id === strip.physicalId))
+            const choices = listenChoices.filter((d) => !(!asio && strip.kind === 'output' && d.id === strip.physicalId))
             const device = choices.find((d) => d.id === lastListen.current) ?? choices[0]
-            if (device) p.onChooseListen(device)
+            if (device) p.onChooseListen(device, asio)
           }}
         >
           <Icon name="out" size={13} />
         </button>
+        <button
+          className={`fl-asioswitch${asio ? ' on' : ''}`}
+          role="switch"
+          aria-checked={asio}
+          disabled={!strip || !strip.physicalId}
+          title={
+            asio
+              ? 'ASIO: the sound is played directly on an ASIO driver (click for a normal Windows output)'
+              : 'Click to listen directly on an ASIO driver instead of a Windows output'
+          }
+          onClick={() => {
+            if (!strip) return
+            lastListen.current = ''
+            p.onChooseListen(null, !asio) // stops the current stream and switches the backend
+          }}
+        >
+          <span className="fl-asioknob" />
+          <span className="fl-asiolabel">ASIO</span>
+        </button>
         <div className="fl-select grow">
           <select
-            disabled={!strip || !strip.physicalId}
+            disabled={!strip || !strip.physicalId || (asio && p.asioDrivers.length === 0)}
             value={strip?.listenId ?? ''}
-            onChange={(e) => p.onChooseListen(outputs.find((d) => d.id === e.target.value) ?? null)}
-            title="Play the sound of this device with its effects on an output of your choice, to listen to it"
+            onChange={(e) => p.onChooseListen(listenChoices.find((d) => d.id === e.target.value) ?? null, asio)}
+            title={
+              asio
+                ? 'Play the sound of this device with its effects directly on an ASIO driver'
+                : 'Play the sound of this device with its effects on an output of your choice, to listen to it'
+            }
           >
-            <option value="">(off)</option>
-            {outputs
-              .filter((d) => !(strip?.kind === 'output' && d.id === strip.physicalId))
+            <option value="">{asio && p.asioDrivers.length === 0 ? '(no ASIO driver found)' : '(off)'}</option>
+            {listenChoices
+              .filter((d) => !(!asio && strip?.kind === 'output' && d.id === strip.physicalId))
               .map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}

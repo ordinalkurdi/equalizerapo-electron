@@ -40,6 +40,20 @@ The signal is rendered on the chosen output (never on the loopback source itself
 run on different clocks, so the read speed is nudged by up to 0.4 % (linear interpolation) to keep the latency constant.
 The same capture provides the strip's level meter, so meters only move while a strip is being listened to.
 
+### ASIO (direct listen)
+The **ASIO** switch next to the Listen button plays the strip directly on an ASIO driver instead of a Windows output
+(`Engine/AsioDriver.*`, `ListenStream::asioLoop`). The dropdown then lists the drivers registered under
+`HKLM\SOFTWARE\ASIO`, and `Strip.listenAsio` / `listenId` (= driver name) remember the choice.
+* All driver calls run on one STA thread that pumps messages (most drivers are apartment threaded); the driver's own
+  `bufferSwitch` callback pulls from the same ring as the WASAPI render loop and converts to the driver's sample type
+  (16/24/32 bit integer, 32/64 bit float, little endian).
+* The driver is asked for the source's sample rate; if it cannot run at it, the read ratio of the ring is scaled
+  (`nominalRatio`), so the signal is resampled instead of playing at the wrong speed.
+* The first outputs of the driver are used (a mono source plays on outputs 1 and 2). Only one ASIO stream can be open
+  at a time (the callbacks have no user pointer, and most drivers accept one client); a driver reset request makes
+  the app reconnect through the normal `lost` path.
+* `IASIO` is declared in `AsioDriver.h` from the public driver interface; the Steinberg SDK is not needed to build.
+
 ## Plug-in panels
 `Engine/PluginPanel.cpp` opens the plug-in's own window in the engine process: a thread with a message loop and a
 separate `VSTPluginInstance` (the instance that processes audio lives inside Windows' audio service). The window
