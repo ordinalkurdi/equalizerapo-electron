@@ -73,6 +73,13 @@ private:
 	bool liveMonitor = false;
 	LevelTap::LevelTapWriter tapWriter;
 
+	// Load diagnostics: processing time compared with the duration of the audio processed
+	void reportLoad(long long ticks, unsigned frameCount);
+	float loadRate = 0.0f;
+	long long ticksPerSecond = 0;
+	double busySeconds = 0.0, audioSeconds = 0.0, peakLoad = 0.0;
+	bool loadReported = false;
+
 	bool skipProcessing = false;
 	bool reportCrash = true;
 };

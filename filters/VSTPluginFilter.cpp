@@ -45,6 +45,13 @@ std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned
 	cleanup();
 
 	channelCount = channelNames.size();
+
+	LARGE_INTEGER frequency;
+	QueryPerformanceFrequency(&frequency);
+	ticksPerSecond = frequency.QuadPart;
+	loadRate = sampleRate;
+	busySeconds = audioSeconds = peakLoad = 0.0;
+	loadReported = false;
 	if (channelCount == 0)
 		return channelNames;
 
@@ -162,7 +169,10 @@ void VSTPluginFilter::process(double** output, double** input, unsigned frameCou
 	_mm_setcsr(csr | 0x8040); // FTZ | DAZ
 #endif
 
+	LARGE_INTEGER begin, end;
+	QueryPerformanceCounter(&begin);
 	processInternal(output, input, frameCount);
+	QueryPerformanceCounter(&end);
 
 #ifndef _M_ARM64
 	_mm_setcsr(csr);
@@ -170,6 +180,29 @@ void VSTPluginFilter::process(double** output, double** input, unsigned frameCou
 
 	if (liveMonitor)
 		tapWriter.process(input, output, (unsigned)channelCount, frameCount);
+
+	reportLoad(end.QuadPart - begin.QuadPart, frameCount);
+}
+
+// One log line after 1 s of audio, then every 10 s. 100 % means the plug-in alone used all the time there is.
+void VSTPluginFilter::reportLoad(long long ticks, unsigned frameCount)
+{
+	if (skipProcessing || frameCount == 0 || loadRate <= 0.0f || ticksPerSecond <= 0)
+		return;
+
+	const double busy = (double)ticks / (double)ticksPerSecond;
+	const double audio = frameCount / (double)loadRate;
+	busySeconds += busy;
+	audioSeconds += audio;
+	peakLoad = max(peakLoad, busy / audio);
+
+	if (audioSeconds < (loadReported ? 10.0 : 1.0))
+		return;
+
+	LogF(L"VST load: %s at %.0f Hz, %u frames: average %.0f%%, peak %.0f%%", libPath.c_str(), loadRate, frameCount,
+		100.0 * busySeconds / audioSeconds, 100.0 * peakLoad);
+	busySeconds = audioSeconds = peakLoad = 0.0;
+	loadReported = true;
 }
 
 void VSTPluginFilter::processInternal(double** output, double** input, unsigned frameCount)
