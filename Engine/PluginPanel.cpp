@@ -285,7 +285,9 @@ struct Panel
 	std::atomic<bool> feedRun{false};
 
 	std::unique_ptr<VSTPluginInstance> effect;
-	PluginState last;
+	PluginState last; // what was last reported to the app
+	PluginState seen; // what the previous poll read
+	ULONGLONG changedSince = 0; // 0 = nothing waiting to be reported
 	ULONGLONG lastStatePoll = 0;
 
 	// live audio for the plug-in: the signal that enters this slot in the chain, published by the APO
@@ -691,12 +693,24 @@ struct Panel
 		now.liveMonitor = initial.liveMonitor;
 		if (!safeRead(effect.get(), now.chunk, now.params))
 			return;
-		if (now.chunk != last.chunk || now.params != last.params)
+		// Every report makes the app rewrite the config, and the APO then builds a new instance of every plug-in
+		// while audio is playing. So wait until the settings stop changing (a knob being dragged). Plug-ins whose
+		// state never settles are reported at most every 10 s; closing the window always reports the final state.
+		const bool stable = now.chunk == seen.chunk && now.params == seen.params;
+		seen = now;
+		if (now.chunk == last.chunk && now.params == last.params)
 		{
-			last = now;
-			if (onState)
-				onState(stripId, slotKey, buildExtra(now));
+			changedSince = 0;
+			return;
 		}
+		if (changedSince == 0)
+			changedSince = tickNow;
+		if (!stable && tickNow - changedSince < 10000)
+			return;
+		changedSince = 0;
+		last = now;
+		if (onState)
+			onState(stripId, slotKey, buildExtra(now));
 	}
 
 	static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)

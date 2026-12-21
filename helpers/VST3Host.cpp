@@ -656,7 +656,9 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 
 		applyBusActivation();
 
-		if (processor->canProcessSampleSize(kSample64) == kResultTrue)
+		// use64 stays false (32 bit float) unless a plug-in cannot do that: 64 bit costs more CPU per block
+		if (processor->canProcessSampleSize(kSample32) != kResultTrue
+			&& processor->canProcessSampleSize(kSample64) == kResultTrue)
 			use64 = true;
 
 		if (wantController)

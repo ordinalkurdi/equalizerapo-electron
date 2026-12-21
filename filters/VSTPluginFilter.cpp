@@ -18,6 +18,9 @@
 */
 
 #include "stdafx.h"
+#ifndef _M_ARM64
+#include <xmmintrin.h>
+#endif
 #include "helpers/StringHelper.h"
 #include "helpers/LogHelper.h"
 #include "VSTPluginFilter.h"
@@ -54,6 +57,16 @@ std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned
 	}
 
 	effectChannelCount = max(firstEffect->numInputs(), firstEffect->numOutputs());
+	if (effectChannelCount == 0)
+	{
+		// failed to load: pass the audio through instead of dividing by zero inside audiodg
+		LogF(L"The VST plugin %s has no audio channels and is bypassed.", libPath.c_str());
+		skipProcessing = true;
+		effects = (VSTPluginInstance**)MemoryHelper::alloc(sizeof(VSTPluginInstance*));
+		effects[0] = firstEffect;
+		effectCount = 1;
+		return channelNames;
+	}
 	// round up
 	effectCount = (channelCount + (effectChannelCount - 1)) / effectChannelCount;
 	effects = (VSTPluginInstance**)MemoryHelper::alloc(effectCount * sizeof(VSTPluginInstance*));
@@ -140,7 +153,18 @@ void convertDoubleToFloat(float* dest, const double* src, size_t count);
 
 void VSTPluginFilter::process(double** output, double** input, unsigned frameCount)
 {
+#ifndef _M_ARM64
+	// Flush denormals to zero while the plug-in runs: decaying filter and reverb tails otherwise make some
+	// plug-ins many times slower during quiet passages, which is heard as crackling.
+	const unsigned int csr = _mm_getcsr();
+	_mm_setcsr(csr | 0x8040); // FTZ | DAZ
+#endif
+
 	processInternal(output, input, frameCount);
+
+#ifndef _M_ARM64
+	_mm_setcsr(csr);
+#endif
 
 	if (liveMonitor)
 		tapWriter.process(input, output, (unsigned)channelCount, frameCount);

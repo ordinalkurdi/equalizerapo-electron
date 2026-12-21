@@ -289,13 +289,9 @@ int VSTPluginInstance::getProcessLevel() const
 
 bool VSTPluginInstance::canDoubleReplacing() const
 {
-	if (vst3 != NULL)
-		return vst3->canProcessDouble();
-
-	if (effect == NULL)
-		return false;
-
-	return (effect->flags & VST_EFFECT_FLAG_SUPPORTS_DOUBLE) != 0;
+	// Same as stock Equalizer APO: plug-ins always process 32 bit float. 64 bit costs more CPU, and a VST2
+	// plug-in must not be given doubles unless the host has switched its process precision first.
+	return false;
 }
 
 int VSTPluginInstance::getInitialDelay() const
