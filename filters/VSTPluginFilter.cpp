@@ -40,6 +40,8 @@ VSTPluginFilter::~VSTPluginFilter()
 
 std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned maxFrameCount, std::vector<std::wstring> channelNames)
 {
+	std::lock_guard<std::recursive_mutex> lock(VSTPluginLibrary::loadMutex());
+
 	cleanup();
 
 	channelCount = channelNames.size();
@@ -280,6 +282,8 @@ bool VSTPluginFilter::getLiveMonitor() const
 
 void VSTPluginFilter::cleanup()
 {
+	std::lock_guard<std::recursive_mutex> lock(VSTPluginLibrary::loadMutex());
+
 	tapWriter.detach();
 
 	if (effects != NULL)

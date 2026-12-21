@@ -27,8 +27,16 @@ using namespace std;
 std::unordered_map<std::wstring, std::weak_ptr<VSTPluginLibrary>> VSTPluginLibrary::instanceMap;
 std::wstring VSTPluginLibrary::defaultPluginPath;
 
+std::recursive_mutex& VSTPluginLibrary::loadMutex()
+{
+	static std::recursive_mutex mutex;
+	return mutex;
+}
+
 std::shared_ptr<VSTPluginLibrary> VSTPluginLibrary::getInstance(const wstring& libPath)
 {
+	std::lock_guard<std::recursive_mutex> lock(loadMutex());
+
 	shared_ptr<VSTPluginLibrary> ptr;
 
 	auto it = instanceMap.find(libPath);

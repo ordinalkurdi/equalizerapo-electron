@@ -102,7 +102,12 @@ vector<IFilter*> VSTPluginFilterFactory::createFilter(const wstring& configPath,
 			{
 				create = false;
 				TraceF(L"Adding VST plugin %s", library->getLibPath().c_str());
-				int res = library->initialize();
+				// another thread must not see the module before its functions are resolved and InitDll has run
+				int res;
+				{
+					std::lock_guard<std::recursive_mutex> lock(VSTPluginLibrary::loadMutex());
+					res = library->initialize();
+				}
 				if (res < 0)
 				{
 #ifdef _WIN64

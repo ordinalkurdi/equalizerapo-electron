@@ -201,6 +201,7 @@ bool VSTPluginInstance::initialize()
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)
 	{
+		LogF(L"Exception 0x%08X while creating a plug-in instance.", (unsigned)GetExceptionCode());
 		result = false;
 	}
 

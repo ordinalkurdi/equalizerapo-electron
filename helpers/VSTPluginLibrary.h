@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -30,6 +31,10 @@
 class VSTPluginLibrary : public AbstractLibrary
 {
 public:
+	// Every audio stream loads its config on its own thread. Loading a module and creating, preparing or
+	// destroying plug-in instances is not thread safe, so all of that happens under this lock.
+	static std::recursive_mutex& loadMutex();
+
 	static std::shared_ptr<VSTPluginLibrary> getInstance(const std::wstring& libPath);
 	static std::wstring getDefaultPluginPath();
 

@@ -622,7 +622,10 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 
 		IPluginFactory* f = (IPluginFactory*)factoryProc();
 		if (f == nullptr)
+		{
+			LogF(L"VST3: the module returned no plug-in factory.");
 			return false;
+		}
 		*factory.put() = f; // GetPluginFactory returns an owned reference
 
 		int32 classCount = factory->countClasses();
@@ -642,17 +645,31 @@ struct VST3Host::Impl : public IHostApplication, public IComponentHandler, publi
 			}
 		}
 		if (!found)
+		{
+			LogF(L"VST3: the module contains no audio effect class.");
 			return false;
+		}
 
-		if (factory->createInstance(cid, IComponent::iid, (void**)component.put()) != kResultOk || !component)
+		tresult created = factory->createInstance(cid, IComponent::iid, (void**)component.put());
+		if (created != kResultOk || !component)
+		{
+			LogF(L"VST3: createInstance failed (0x%08X).", (unsigned)created);
 			return false;
+		}
 
-		if (component->initialize(hostUnknown()) != kResultOk)
+		tresult initialized = component->initialize(hostUnknown());
+		if (initialized != kResultOk)
+		{
+			LogF(L"VST3: the plug-in refused to initialize (0x%08X).", (unsigned)initialized);
 			return false;
+		}
 		componentInitialized = true;
 
 		if (!queryInto(component.get(), processor))
+		{
+			LogF(L"VST3: the plug-in has no audio processor.");
 			return false;
+		}
 
 		applyBusActivation();
 
