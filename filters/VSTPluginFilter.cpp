@@ -45,6 +45,11 @@ std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned
 	cleanup();
 
 	channelCount = channelNames.size();
+	// The APO hands us the whole device period, which at 192 kHz is 1920 frames or more. Some
+	// plug-ins are tuned for the small blocks a DAW sends and glitch or use large scratch buffers
+	// with blocks like that; split long blocks into DAW-sized chunks (<= 1024 frames, ~5 ms at
+	// 192 kHz) so the plug-in sees the same kind of block it gets in FL Studio.
+	processBlockFrames = (maxFrameCount > 1024 || maxFrameCount == 0) ? 1024 : maxFrameCount;
 
 	LARGE_INTEGER frequency;
 	QueryPerformanceFrequency(&frequency);
@@ -171,7 +176,13 @@ void VSTPluginFilter::process(double** output, double** input, unsigned frameCou
 
 	LARGE_INTEGER begin, end;
 	QueryPerformanceCounter(&begin);
-	processInternal(output, input, frameCount);
+	const unsigned chunk = processBlockFrames > 0 ? processBlockFrames : frameCount;
+	for (unsigned offset = 0; offset < frameCount; )
+	{
+		const unsigned n = (std::min)(frameCount - offset, chunk);
+		processInternal(output, input, n, offset);
+		offset += n;
+	}
 	QueryPerformanceCounter(&end);
 
 #ifndef _M_ARM64
@@ -205,12 +216,12 @@ void VSTPluginFilter::reportLoad(long long ticks, unsigned frameCount)
 	loadReported = true;
 }
 
-void VSTPluginFilter::processInternal(double** output, double** input, unsigned frameCount)
+void VSTPluginFilter::processInternal(double** output, double** input, unsigned frameCount, unsigned offset)
 {
 	if (skipProcessing)
 	{
 		for (unsigned i = 0; i < channelCount; i++)
-			memcpy(output[i], input[i], frameCount * sizeof(double));
+			memcpy(output[i] + offset, input[i] + offset, frameCount * sizeof(double));
 		return;
 	}
 
@@ -225,7 +236,7 @@ void VSTPluginFilter::processInternal(double** output, double** input, unsigned 
 			for (int j = 0; j < effect->numInputs(); j++)
 			{
 				if (channelOffset + j < channelCount)
-					inputArray[j] = input[channelOffset + j];
+					inputArray[j] = input[channelOffset + j] + offset;
 				else
 					inputArray[j] = emptyChannels[emptyChannelIndex++];
 			}
@@ -233,7 +244,7 @@ void VSTPluginFilter::processInternal(double** output, double** input, unsigned 
 			for (int j = 0; j < effect->numOutputs(); j++)
 			{
 				if (channelOffset + j < channelCount)
-					outputArray[j] = output[channelOffset + j];
+					outputArray[j] = output[channelOffset + j] + offset;
 				else
 					outputArray[j] = emptyChannels[emptyChannelIndex++];
 			}
@@ -272,7 +283,7 @@ void VSTPluginFilter::processInternal(double** output, double** input, unsigned 
 				for (int j = effect->numOutputs(); j < effect->numInputs(); j++)
 				{
 					if (channelOffset + j < channelCount)
-						memset(output[channelOffset + j], 0, frameCount * sizeof(double));
+						memset(output[channelOffset + j] + offset, 0, frameCount * sizeof(double));
 				}
 			}
 
@@ -288,7 +299,7 @@ void VSTPluginFilter::processInternal(double** output, double** input, unsigned 
 		}
 
 		for (unsigned i = 0; i < channelCount; i++)
-			memcpy(output[i], input[i], frameCount * sizeof(double));
+			memcpy(output[i] + offset, input[i] + offset, frameCount * sizeof(double));
 	}
 }
 #pragma AVRT_CODE_END

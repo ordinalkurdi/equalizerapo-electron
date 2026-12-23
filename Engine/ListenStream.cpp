@@ -246,14 +246,23 @@ void ListenStream::captureLoop(std::promise<std::wstring>* ready)
 		|| FAILED(client->GetService(IID_PPV_ARGS(&capture))))
 		return fail(options.sourceIsCapture ? L"Can't start recording from the microphone" : L"Can't start loopback capture on the playback device");
 
-	ring.assign((size_t)kRingFrames * channels, 0.0f);
+	targetFrames = (std::max)(1.0, (double)sampleRate * options.latencyMs / 1000.0);
+	// The ring has to hold the target latency with plenty of headroom (the jump threshold is 3/4 of
+	// the ring, overflow is only allowed to happen when several times the target is buffered). The
+	// ASIO path chooses its target from the driver's block size later, so keep at least one second
+	// of source audio; that covers even large ASIO buffers when resampling 192 kHz down to 48 kHz.
+	double need = (std::max)(targetFrames * 4.0, (double)sampleRate);
+	unsigned framesRing = kMinRingFrames;
+	while ((double)framesRing < need && framesRing < (1u << 22))
+		framesRing <<= 1;
+	ringFrames = framesRing;
+	ring.assign((size_t)ringFrames * channels, 0.0f);
 	writePos = 0;
 	readPos = 0;
 	readFrame = 0;
 	frac = 0.0;
 	primed = false;
 	peak = 0.0f;
-	targetFrames = (double)sampleRate * options.latencyMs / 1000.0;
 
 	client->Start();
 	ready->set_value(L"");
@@ -286,13 +295,21 @@ void ListenStream::captureLoop(std::promise<std::wstring>* ready)
 					peak.store(m, std::memory_order_relaxed);
 			}
 
-			unsigned long long w = writePos.load(std::memory_order_relaxed);
-			unsigned long long r = readPos.load(std::memory_order_acquire);
-			if (kRingFrames - (w - r) >= frames)
+			if (frames <= ringFrames)
 			{
+				unsigned long long w = writePos.load(std::memory_order_relaxed);
+				unsigned long long r = readPos.load(std::memory_order_acquire);
+				if (w - r + frames > ringFrames)
+				{
+					// Ring full (the render side fell behind): drop the oldest frames so the new
+					// audio is kept and the latency stays bounded. fillRender sees the high fill
+					// level and jumps forward to the target position.
+					r = w + frames - ringFrames;
+					readPos.store(r, std::memory_order_release);
+				}
 				for (UINT32 i = 0; i < frames; i++)
 				{
-					float* dst = &ring[(size_t)((w + i) & (kRingFrames - 1)) * channels];
+					float* dst = &ring[(size_t)((w + i) & (ringFrames - 1)) * channels];
 					if (silent)
 						std::memset(dst, 0, channels * sizeof(float));
 					else
@@ -526,8 +543,11 @@ void ListenStream::asioLoop(std::promise<std::wstring>* ready)
 	asioBufferFrames = (unsigned)preferred;
 	asioScratch.assign((size_t)asioBufferFrames * channels, 0.0f);
 	nominalRatio = (double)sampleRate / rate;
-	// An ASIO callback pulls a whole buffer at once, so keep at least three buffers in the ring
+	// An ASIO callback pulls a whole buffer at once, so keep at least three buffers in the ring.
+	// The target has to stay well below the ring's jump threshold (3/4 of the ring).
 	targetFrames = (std::max)((double)sampleRate * options.latencyMs / 1000.0, 3.0 * asioBufferFrames * nominalRatio);
+	if (ringFrames > 0)
+		targetFrames = (std::min)(targetFrames, (double)ringFrames * 0.5);
 	primed = false;
 	asioDriverPtr = drv;
 	g_asioOwner.store(this, std::memory_order_release);
@@ -601,7 +621,7 @@ void ListenStream::fillRender(float* dst, unsigned frames)
 		}
 	}
 
-	if (fill > kRingFrames * 0.75) // we fell far behind: jump to the present
+	if (fill > (double)ringFrames * 0.75) // we fell far behind: jump to the present
 	{
 		readFrame = w - (unsigned long long)targetFrames;
 		frac = 0.0;
@@ -622,8 +642,8 @@ void ListenStream::fillRender(float* dst, unsigned frames)
 			break;
 		}
 
-		const float* a = &ring[(size_t)(readFrame & (kRingFrames - 1)) * channels];
-		const float* b = &ring[(size_t)((readFrame + 1) & (kRingFrames - 1)) * channels];
+		const float* a = &ring[(size_t)(readFrame & (ringFrames - 1)) * channels];
+		const float* b = &ring[(size_t)((readFrame + 1) & (ringFrames - 1)) * channels];
 		for (unsigned c = 0; c < channels; c++)
 			dst[(size_t)i * channels + c] = a[c] + (b[c] - a[c]) * (float)frac;
 

@@ -230,46 +230,37 @@ namespace LevelTap
 		const float release = powf(0.1f, blockSeconds / 0.3f);
 		const float rmsSmooth = powf(0.1f, blockSeconds / 0.15f);
 
-		for (unsigned c = 0; c < meterChannels && c < channelCount; c++)
-		{
-			const double* in = input[c];
-			const double* out = output[c];
-			double pIn = 0.0, pOut = 0.0, sIn = 0.0, sOut = 0.0;
-			for (unsigned i = 0; i < frameCount; i++)
-			{
-				double a = in[i];
-				double b = out[i];
-				double aa = a < 0 ? -a : a;
-				double bb = b < 0 ? -b : b;
-				if (aa > pIn) pIn = aa;
-				if (bb > pOut) pOut = bb;
-				sIn += a * a;
-				sOut += b * b;
-			}
-
-			float decayedIn = peakInState[c] * release;
-			float decayedOut = peakOutState[c] * release;
-			peakInState[c] = (float)pIn > decayedIn ? (float)pIn : decayedIn;
-			peakOutState[c] = (float)pOut > decayedOut ? (float)pOut : decayedOut;
-
-			float rIn = sqrtf((float)(sIn / frameCount));
-			float rOut = sqrtf((float)(sOut / frameCount));
-			rmsInState[c] = rIn > rmsInState[c] ? rIn : rmsInState[c] * rmsSmooth + rIn * (1.0f - rmsSmooth);
-			rmsOutState[c] = rOut > rmsOutState[c] ? rOut : rmsOutState[c] * rmsSmooth + rOut * (1.0f - rmsSmooth);
-
-			s->peakIn[c].store(peakInState[c], memory_order_relaxed);
-			s->peakOut[c].store(peakOutState[c], memory_order_relaxed);
-			s->rmsIn[c].store(rmsInState[c], memory_order_relaxed);
-			s->rmsOut[c].store(rmsOutState[c], memory_order_relaxed);
-		}
-
-		// waveform history: one column per ~10 ms, mono mix of the first two channels
+		const unsigned mc = meterChannels < channelCount ? meterChannels : channelCount;
+		const unsigned tapCh = channelCount < (unsigned)kTapChannels ? channelCount : (unsigned)kTapChannels;
 		const unsigned scopeBlock = sampleRateInt / 100;
 		const bool two = channelCount > 1;
+		double pIn[kMaxMeterChannels] = {}, pOut[kMaxMeterChannels] = {};
+		double sIn[kMaxMeterChannels] = {}, sOut[kMaxMeterChannels] = {};
+		uint64_t pos = s->tapWritePos.load(memory_order_relaxed);
+
+		// One pass over the audio: meters, waveform history (one column per ~10 ms, mono mix of
+		// the first two channels) and the raw input tap for the Editor's plug-in instance.
 		for (unsigned i = 0; i < frameCount; i++)
 		{
-			float mi = (float)(two ? 0.5 * (input[0][i] + input[1][i]) : input[0][i]);
-			float mo = (float)(two ? 0.5 * (output[0][i] + output[1][i]) : output[0][i]);
+			double a0 = 0.0, b0 = 0.0, a1 = 0.0, b1 = 0.0;
+			for (unsigned c = 0; c < mc; c++)
+			{
+				double a = input[c][i];
+				double b = output[c][i];
+				double aa = a < 0 ? -a : a;
+				double bb = b < 0 ? -b : b;
+				if (aa > pIn[c]) pIn[c] = aa;
+				if (bb > pOut[c]) pOut[c] = bb;
+				sIn[c] += a * a;
+				sOut[c] += b * b;
+				if (c == 0) { a0 = a; b0 = b; }
+				else if (c == 1) { a1 = a; b1 = b; }
+				if (c < tapCh)
+					s->tap[c][(pos + i) & (kTapFrames - 1)] = (float)a;
+			}
+
+			float mi = (float)(two ? 0.5 * (a0 + a1) : a0);
+			float mo = (float)(two ? 0.5 * (b0 + b1) : b0);
 			if (scopeFrames == 0)
 			{
 				accMinIn = accMaxIn = mi;
@@ -294,18 +285,25 @@ namespace LevelTap
 				scopeFrames = 0;
 			}
 		}
-
-		// raw input tap for the Editor's plugin instance
-		unsigned tapCh = channelCount < (unsigned)kTapChannels ? channelCount : (unsigned)kTapChannels;
-		uint64_t pos = s->tapWritePos.load(memory_order_relaxed);
-		for (unsigned c = 0; c < tapCh; c++)
-		{
-			const double* in = input[c];
-			float* ring = s->tap[c];
-			for (unsigned i = 0; i < frameCount; i++)
-				ring[(pos + i) & (kTapFrames - 1)] = (float)in[i];
-		}
 		s->tapWritePos.store(pos + frameCount, memory_order_release);
+
+		for (unsigned c = 0; c < mc; c++)
+		{
+			float decayedIn = peakInState[c] * release;
+			float decayedOut = peakOutState[c] * release;
+			peakInState[c] = (float)pIn[c] > decayedIn ? (float)pIn[c] : decayedIn;
+			peakOutState[c] = (float)pOut[c] > decayedOut ? (float)pOut[c] : decayedOut;
+
+			float rIn = sqrtf((float)(sIn[c] / frameCount));
+			float rOut = sqrtf((float)(sOut[c] / frameCount));
+			rmsInState[c] = rIn > rmsInState[c] ? rIn : rmsInState[c] * rmsSmooth + rIn * (1.0f - rmsSmooth);
+			rmsOutState[c] = rOut > rmsOutState[c] ? rOut : rmsOutState[c] * rmsSmooth + rOut * (1.0f - rmsSmooth);
+
+			s->peakIn[c].store(peakInState[c], memory_order_relaxed);
+			s->peakOut[c].store(peakOutState[c], memory_order_relaxed);
+			s->rmsIn[c].store(rmsInState[c], memory_order_relaxed);
+			s->rmsOut[c].store(rmsOutState[c], memory_order_relaxed);
+		}
 
 		s->heartbeat.fetch_add(1, memory_order_relaxed);
 	}

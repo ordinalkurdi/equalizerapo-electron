@@ -72,9 +72,11 @@ private:
 	friend struct AsioCallbacks;
 	void fillRender(float* dst, unsigned frames);
 
-	static constexpr unsigned kRingFrames = 1u << 15; // power of two
+	// minimum ring size; the actual ring is sized from the source rate and latency (see captureLoop)
+	static constexpr unsigned kMinRingFrames = 1u << 15; // power of two
 
 	ListenOptions options;
+	unsigned ringFrames = 0; // actual ring size in frames (power of two)
 	std::thread captureThread;
 	std::thread renderThread;
 	std::atomic<bool> running{false};
