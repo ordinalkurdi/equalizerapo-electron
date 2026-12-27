@@ -4,14 +4,16 @@ import type { Band, FilterType, Slot } from '../../../shared/types'
 import { FILTER_TYPES, GRAPHIC_FREQS, filterHasGain, newBand } from '../../../shared/effects'
 import { GraphicGraph, PeqGraph } from './EqGraph'
 import { NumField } from './NumField'
+import { useT } from '../i18n'
 
 type Patch<T extends Slot> = (p: Partial<T>) => void
 type Of<K extends NonNullable<Slot['type']>> = Extract<Slot, { type: K }>
 
 export function PreampEditor({ slot, set }: { slot: Of<'preamp'>; set: Patch<Of<'preamp'>> }): ReactElement {
+  const { t } = useT()
   return (
     <div className="editor row">
-      <label>Gain</label>
+      <label>{t('editor.gain')}</label>
       <input type="range" min={-30} max={30} step={0.5} value={slot.gain} onChange={(e) => set({ gain: +e.target.value })} />
       <NumField value={slot.gain} min={-60} max={60} onChange={(gain) => set({ gain })} />
       <span className="unit">dB</span>
@@ -20,6 +22,7 @@ export function PreampEditor({ slot, set }: { slot: Of<'preamp'>; set: Patch<Of<
 }
 
 export function PeqEditor({ slot, set }: { slot: Of<'peq'>; set: Patch<Of<'peq'>> }): ReactElement {
+  const { t } = useT()
   const [sel, setSel] = useState(0)
   const change = (i: number, patch: Partial<Band>): void => set({ bands: slot.bands.map((b, k) => (k === i ? { ...b, ...patch } : b)) })
   return (
@@ -29,10 +32,10 @@ export function PeqEditor({ slot, set }: { slot: Of<'peq'>; set: Patch<Of<'peq'>
         <thead>
           <tr>
             <th />
-            <th>Type</th>
-            <th>Freq</th>
-            <th>Gain</th>
-            <th>Q</th>
+            <th>{t('editor.type')}</th>
+            <th>{t('editor.freq')}</th>
+            <th>{t('editor.gain')}</th>
+            <th>{t('editor.q')}</th>
             <th />
           </tr>
         </thead>
@@ -44,9 +47,9 @@ export function PeqEditor({ slot, set }: { slot: Of<'peq'>; set: Patch<Of<'peq'>
               </td>
               <td>
                 <select value={b.type} onChange={(e) => change(i, { type: e.target.value as FilterType })}>
-                  {FILTER_TYPES.map((t) => (
-                    <option key={t.type} value={t.type} title={t.label}>
-                      {t.type}
+                  {FILTER_TYPES.map((f) => (
+                    <option key={f.type} value={f.type} title={t(`filter.${f.type}`)}>
+                      {f.type}
                     </option>
                   ))}
                 </select>
@@ -61,7 +64,7 @@ export function PeqEditor({ slot, set }: { slot: Of<'peq'>; set: Patch<Of<'peq'>
                 <NumField value={b.q} min={0.05} max={50} digits={2} onChange={(q) => change(i, { q })} />
               </td>
               <td>
-                <button className="icon" title="Remove band" onClick={() => set({ bands: slot.bands.filter((_, k) => k !== i) })}>
+                <button className="icon" title={t('editor.removeBand')} onClick={() => set({ bands: slot.bands.filter((_, k) => k !== i) })}>
                   ×
                 </button>
               </td>
@@ -70,18 +73,19 @@ export function PeqEditor({ slot, set }: { slot: Of<'peq'>; set: Patch<Of<'peq'>
         </tbody>
       </table>
       <button className="btn small" disabled={slot.bands.length >= 24} onClick={() => set({ bands: [...slot.bands, newBand()] })}>
-        + Add band
+        {t('editor.addBand')}
       </button>
     </div>
   )
 }
 
 export function GraphicEditor({ slot, set }: { slot: Of<'graphic'>; set: Patch<Of<'graphic'>> }): ReactElement {
+  const { t } = useT()
   return (
     <div className="editor">
       <GraphicGraph freqs={GRAPHIC_FREQS} gains={slot.gains} onChange={(gains) => set({ gains })} />
       <button className="btn small" onClick={() => set({ gains: GRAPHIC_FREQS.map(() => 0) })}>
-        Reset
+        {t('editor.reset')}
       </button>
     </div>
   )
@@ -101,22 +105,24 @@ function NoiseSlider({ label, value, max, step, onChange }: { label: string; val
 }
 
 export function NoiseEditor({ slot, set }: { slot: Of<'rnnoise'>; set: Patch<Of<'rnnoise'>> }): ReactElement {
+  const { t } = useT()
   return (
     <div className="editor">
-      <NoiseSlider label="Voice threshold (%)" value={slot.threshold} max={99} step={1} onChange={(threshold) => set({ threshold })} />
-      <NoiseSlider label="Hold after speech (ms)" value={slot.graceMs} max={2000} step={10} onChange={(graceMs) => set({ graceMs })} />
+      <NoiseSlider label={t('editor.voiceThreshold')} value={slot.threshold} max={99} step={1} onChange={(threshold) => set({ threshold })} />
+      <NoiseSlider label={t('editor.holdAfterSpeech')} value={slot.graceMs} max={2000} step={10} onChange={(graceMs) => set({ graceMs })} />
     </div>
   )
 }
 
 export function DelayEditor({ slot, set }: { slot: Of<'delay'>; set: Patch<Of<'delay'>> }): ReactElement {
+  const { t } = useT()
   return (
     <div className="editor row">
-      <label>Delay</label>
+      <label>{t('editor.delay')}</label>
       <NumField value={slot.value} min={0} max={100000} digits={3} onChange={(value) => set({ value })} />
       <select value={slot.unit} onChange={(e) => set({ unit: e.target.value as 'ms' | 'samples' })}>
-        <option value="ms">ms</option>
-        <option value="samples">samples</option>
+        <option value="ms">{t('editor.ms')}</option>
+        <option value="samples">{t('editor.samples')}</option>
       </select>
     </div>
   )
@@ -130,6 +136,7 @@ export function FileEditor(props: {
   onChange: (v: string) => void
   extra?: { label: string; value: string; placeholder: string; onChange: (v: string) => void }
 }): ReactElement {
+  const { t } = useT()
   return (
     <div className="editor">
       <div className="row">
@@ -142,7 +149,7 @@ export function FileEditor(props: {
             if (f) props.onChange(f)
           }}
         >
-          Browse...
+          {t('editor.browse')}
         </button>
       </div>
       {props.extra && (

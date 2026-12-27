@@ -4,6 +4,7 @@ import type { ChannelEq, EqBand } from '../../../shared/types'
 import { biquad, logSpace, magnitudeDb } from '../../../shared/dsp'
 import { Fader } from './Fader'
 import { Knob } from './Knob'
+import { useT } from '../i18n'
 
 const W = 150
 const H = 94
@@ -19,6 +20,7 @@ const BANDS: { key: keyof ChannelEq; type: 'LS' | 'PK' | 'HS' }[] = [
 
 /** The "Equalizer" block of every strip: response graph, 3 gain faders, frequency and Q knobs */
 export function EqSection({ eq, onChange }: { eq: ChannelEq; onChange: (eq: ChannelEq) => void }): ReactElement {
+  const { t } = useT()
   const curve = useMemo(() => {
     const coeffs = BANDS.map((b) => biquad(b.type, eq[b.key].freq, eq[b.key].gain, eq[b.key].q, 48000))
     return FREQS.map((f) => coeffs.reduce((s, c) => s + magnitudeDb(c, f, 48000), 0))
@@ -40,25 +42,25 @@ export function EqSection({ eq, onChange }: { eq: ChannelEq; onChange: (eq: Chan
         </svg>
         <div className="eq-faders">
           {BANDS.map((b) => (
-            <Fader key={b.key} small min={-18} max={18} value={eq[b.key].gain} onChange={(gain) => set(b.key, { gain: Math.round(gain * 2) / 2 })} title={`${b.key} gain (dB), double-click = 0`} />
+            <Fader key={b.key} small min={-18} max={18} value={eq[b.key].gain} onChange={(gain) => set(b.key, { gain: Math.round(gain * 2) / 2 })} title={t('eq.gainTitle', { band: t(`eq.${b.key}`) })} />
           ))}
         </div>
       </div>
       <div className="eq-bottom">
-        <div className="eq-label">Equalizer</div>
+        <div className="eq-label">{t('eq.title')}</div>
         <div className="eq-knobs">
-          <div className="eq-knobrow" title="Frequency">
+          <div className="eq-knobrow" title={t('eq.frequency')}>
             <span className="eq-sym">ω</span>
             {BANDS.map((b) => (
               <Knob key={b.key} size={18} min={Math.log10(20)} max={Math.log10(20000)} value={Math.log10(eq[b.key].freq)} def={Math.log10({ low: 120, mid: 1000, high: 8000 }[b.key])}
-                title={`${b.key} frequency: ${Math.round(eq[b.key].freq)} Hz`} onChange={(v) => set(b.key, { freq: Math.round(10 ** v) })} />
+                title={t('eq.freqTitle', { band: t(`eq.${b.key}`), freq: Math.round(eq[b.key].freq) })} onChange={(v) => set(b.key, { freq: Math.round(10 ** v) })} />
             ))}
           </div>
-          <div className="eq-knobrow" title="Bandwidth (Q)">
+          <div className="eq-knobrow" title={t('eq.bandwidth')}>
             <span className="eq-sym">↔</span>
             {BANDS.map((b) => (
               <Knob key={b.key} size={18} min={Math.log10(0.2)} max={Math.log10(10)} value={Math.log10(eq[b.key].q)} def={Math.log10(b.key === 'mid' ? 1 : 0.7)}
-                title={`${b.key} Q: ${eq[b.key].q}`} onChange={(v) => set(b.key, { q: Math.round(10 ** v * 100) / 100 })} />
+                title={t('eq.qTitle', { band: t(`eq.${b.key}`), q: eq[b.key].q })} onChange={(v) => set(b.key, { q: Math.round(10 ** v * 100) / 100 })} />
             ))}
           </div>
         </div>

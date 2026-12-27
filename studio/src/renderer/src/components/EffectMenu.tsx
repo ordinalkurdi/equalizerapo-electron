@@ -2,7 +2,9 @@ import type { ReactElement } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { EffectType } from '../../../shared/types'
 import { EFFECTS } from '../../../shared/effects'
+import { translate } from '../../../shared/i18n'
 import { filterPlugins, type VstPlugin } from '../../../shared/plugins'
+import { useT } from '../i18n'
 
 interface Props {
   /** where the menu opens (viewport coordinates, top-left corner) */
@@ -22,6 +24,7 @@ const HEIGHT = 440
 
 /** Picker like in a DAW: search box, the built-in effects, then every installed VST plug-in */
 export function EffectMenu(props: Props): ReactElement {
+  const { language, t } = useT()
   const ref = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [scanning, setScanning] = useState(false)
@@ -37,8 +40,11 @@ export function EffectMenu(props: Props): ReactElement {
 
   const effects = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    return EFFECTS.filter((e) => words.every((w) => e.label.toLowerCase().includes(w)))
-  }, [query])
+    return EFFECTS.filter((e) => {
+      const localized = translate(language, `effect.${e.type}`).toLowerCase()
+      return words.every((w) => localized.includes(w) || e.label.toLowerCase().includes(w))
+    })
+  }, [query, language])
   const plugins = useMemo(() => filterPlugins(props.plugins, query), [props.plugins, query])
 
   const left = Math.max(8, Math.min(props.anchor.x, window.innerWidth - WIDTH - 8))
@@ -50,7 +56,7 @@ export function EffectMenu(props: Props): ReactElement {
         className="menu-search"
         autoFocus
         value={query}
-        placeholder="Search effects and plug-ins..."
+        placeholder={t('fx.searchPlaceholder')}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onClose()
@@ -61,15 +67,15 @@ export function EffectMenu(props: Props): ReactElement {
         }}
       />
       <div className="menu-list">
-        {effects.length > 0 && <div className="menu-head">Effects</div>}
+        {effects.length > 0 && <div className="menu-head">{t('fx.effects')}</div>}
         {effects.map((e) => (
           <div key={e.type} className={`menu-item${props.current === e.type ? ' current' : ''}`} onClick={() => props.onPickEffect(e.type)}>
-            {e.label}
+            {t(`effect.${e.type}`)}
           </div>
         ))}
 
         <div className="menu-head">
-          <span>Installed plug-ins ({plugins.length})</span>
+          <span>{t('fx.installed', { count: plugins.length })}</span>
           <button
             className="menu-link"
             disabled={scanning}
@@ -79,7 +85,7 @@ export function EffectMenu(props: Props): ReactElement {
               setScanning(false)
             }}
           >
-            {scanning ? 'Scanning...' : 'Rescan'}
+            {scanning ? t('fx.scanning') : t('fx.rescan')}
           </button>
         </div>
         {plugins.map((p) => (
@@ -96,16 +102,16 @@ export function EffectMenu(props: Props): ReactElement {
         ))}
         {plugins.length === 0 && (
           <div className="menu-empty">
-            {props.plugins.length === 0 ? 'No plug-ins found in the standard VST folders.' : 'No plug-in matches.'}
+            {props.plugins.length === 0 ? t('fx.noneFound') : t('fx.noMatch')}
           </div>
         )}
       </div>
       <div className="menu-sep" />
       <div className="menu-item" onClick={props.onBrowse}>
-        Browse for a plug-in file...
+        {t('fx.browse')}
       </div>
       <div className={`menu-item${props.current === null ? ' current' : ''}`} onClick={() => props.onPickEffect(null)}>
-        (empty slot)
+        {t('fx.emptySlot')}
       </div>
     </div>
   )

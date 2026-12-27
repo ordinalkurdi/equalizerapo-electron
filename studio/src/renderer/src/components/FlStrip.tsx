@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Strip } from '../../../shared/types'
 import { Fader } from './Fader'
 import { Meter } from './Meter'
+import { useT } from '../i18n'
 
 interface Props {
   strip: Strip
@@ -15,6 +16,7 @@ interface Props {
 
 /** One mixer strip, laid out like an FL Studio mixer track */
 export function FlStrip({ strip: s, index, selected, onSelect, onChange, onRename }: Props): ReactElement {
+  const { t } = useT()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState(s.name)
   useEffect(() => setName(s.name), [s.name])
@@ -24,9 +26,9 @@ export function FlStrip({ strip: s, index, selected, onSelect, onChange, onRenam
     <div className={`fl-strip${selected ? ' selected' : ''}${s.enabled ? '' : ' bypassed'}`} onPointerDown={onSelect}>
       <div className="fl-num">{index + 1}</div>
 
-      <div className="fl-meterbox" onDoubleClick={() => setRenaming(true)} title={`${s.name}\nDouble-click to rename`}>
+      <div className="fl-meterbox" onDoubleClick={() => setRenaming(true)} title={t('strip.renameTitle', { name: s.name })}>
         <div className="fl-name">{s.name}</div>
-        <span className={`fl-kind ${s.kind === 'input' ? 'in' : 'out'}`}>{s.kind === 'input' ? 'IN' : 'OUT'}</span>
+        <span className={`fl-kind ${s.kind === 'input' ? 'in' : 'out'}`}>{t(s.kind === 'input' ? 'strip.kindIn' : 'strip.kindOut')}</span>
         <Meter id={s.id} />
       </div>
       {renaming && (
@@ -34,7 +36,7 @@ export function FlStrip({ strip: s, index, selected, onSelect, onChange, onRenam
           className="fl-rename"
           autoFocus
           value={name}
-          placeholder='Empty = "<device> (Changed)"'
+          placeholder={t('strip.renamePlaceholder')}
           onChange={(e) => setName(e.target.value)}
           onFocus={(e) => e.target.select()}
           onBlur={() => {
@@ -51,22 +53,22 @@ export function FlStrip({ strip: s, index, selected, onSelect, onChange, onRenam
         />
       )}
 
-      <button className={`fl-led${s.enabled ? ' on' : ''}`} title="Enable / bypass the effects of this strip" onClick={() => onChange({ enabled: !s.enabled })} />
+      <button className={`fl-led${s.enabled ? ' on' : ''}`} title={t('strip.bypassTitle')} onClick={() => onChange({ enabled: !s.enabled })} />
 
       <div className="fl-faderzone">
-        <button className={`fl-mute${s.muted ? ' on' : ''}`} title="Mute" onClick={() => onChange({ muted: !s.muted })} />
-        <Fader value={s.volumeDb} onChange={(volumeDb) => onChange({ volumeDb })} title={`${s.volumeDb.toFixed(1)} dB (double-click = 0 dB)`} />
+        <button className={`fl-mute${s.muted ? ' on' : ''}`} title={t('strip.muteTitle')} onClick={() => onChange({ muted: !s.muted })} />
+        <Fader value={s.volumeDb} onChange={(volumeDb) => onChange({ volumeDb })} title={t('strip.faderTitle', { value: s.volumeDb.toFixed(1) })} />
       </div>
 
       <div className="fl-volume">
         <span>{s.volumeDb > 0 ? '+' : ''}{s.volumeDb.toFixed(1)} dB</span>
-        <button title="Reset volume to 0 dB" disabled={s.volumeDb === 0} onClick={() => onChange({ volumeDb: 0 })}>
+        <button title={t('strip.resetVolumeTitle')} disabled={s.volumeDb === 0} onClick={() => onChange({ volumeDb: 0 })}>
           ↺
         </button>
       </div>
 
       <div className="fl-icons">
-        <span className={`fl-dot${fxCount > 0 ? ' on' : ''}`} title={`${fxCount} effect(s) active`} />
+        <span className={`fl-dot${fxCount > 0 ? ' on' : ''}`} title={t('strip.fxActiveTitle', { count: fxCount })} />
       </div>
       <button className="fl-arrow" onClick={onSelect}>
         {selected ? '▼' : '▲'}

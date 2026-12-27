@@ -1,3 +1,5 @@
+import type { Language } from './i18n'
+
 export type Kind = 'output' | 'input'
 export const SLOT_COUNT = 10
 
@@ -109,6 +111,8 @@ export interface StudioApi {
   deletePreset(name: string): Promise<void>
   getAutoStart(): Promise<boolean>
   setAutoStart(on: boolean): Promise<boolean>
+  /** saves the UI language for main-process messages and the next start */
+  setLanguage(language: Language): Promise<void>
   openDataFolder(): Promise<void>
   loadState(): Promise<AppState>
   saveState(state: AppState): Promise<void>

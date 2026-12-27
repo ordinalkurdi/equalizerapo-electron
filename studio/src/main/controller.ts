@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { AssignResult, EngineStatus, PhysicalDevice, Strip } from '../shared/types'
+import { DEFAULT_LANGUAGE, translate, type Language, type TranslationKey, type TranslationParams } from '../shared/i18n'
 import type { Engine, PanelOptions } from './engine/Engine'
 import { Store } from './store'
 
@@ -24,6 +25,7 @@ export class Controller extends EventEmitter {
   private deviceIds = new Set<string>() // the ids themselves, to see what was just added
   private applyTried = new Set<string>() // endpoints we already installed for in this run (no UAC loops)
   private autoApplyOnStart = true
+  private language: Language = DEFAULT_LANGUAGE
 
   constructor(
     private engine: Engine,
@@ -36,9 +38,22 @@ export class Controller extends EventEmitter {
     engine.on('panelClosed', (id: string, slotKey: string) => this.emit('panelClosed', id, slotKey))
     engine.on('crashed', () => {
       this.crashed = true
-      this.emit('message', 'The audio engine stopped unexpectedly.')
+      this.emit('message', this.t('controller.crashed'))
       void this.pollStatus()
     })
+  }
+
+  /** Language of the status messages; the renderer keeps it in sync (saved in language.txt). */
+  setLanguage(language: Language): void {
+    this.language = language
+  }
+
+  getLanguage(): Language {
+    return this.language
+  }
+
+  private t(key: TranslationKey, params?: TranslationParams): string {
+    return translate(this.language, key, params)
   }
 
   setStrips(strips: Strip[]): void {
@@ -73,7 +88,7 @@ export class Controller extends EventEmitter {
   }
 
   async status(): Promise<EngineStatus> {
-    return { engine: this.engine.kind, message: this.crashed ? 'The audio engine stopped - restart the app' : '' }
+    return { engine: this.engine.kind, message: this.crashed ? this.t('controller.crashedStatus') : '' }
   }
 
   async pollStatus(): Promise<void> {
@@ -114,7 +129,12 @@ export class Controller extends EventEmitter {
       if (!s.physicalId || !added.includes(s.physicalId) || this.applyTried.has(s.physicalId)) continue
       this.applyTried.add(s.physicalId)
       const r = await this.assign(s)
-      this.emit('message', r.ok ? `Effects are active on the new device "${s.physicalName}".` : `"${s.name}": ${r.error}`)
+      this.emit(
+        'message',
+        r.ok
+          ? this.t('controller.activeOnNewDevice', { name: s.physicalName })
+          : this.t('controller.errorWithStrip', { name: s.name, error: r.error ?? '' })
+      )
     }
   }
 
@@ -145,10 +165,7 @@ export class Controller extends EventEmitter {
         !same(st.configPath, this.store.apoDir)
 
       if (needsInstall) {
-        this.emit(
-          'message',
-          `Installing or repairing Equalizer APO on "${strip.physicalName}"... Please allow the administrator prompt.`
-        )
+        this.emit('message', this.t('controller.installPrompt', { name: strip.physicalName }))
 
         await this.engine.apoInstall(
           strip.physicalId,
@@ -165,9 +182,7 @@ export class Controller extends EventEmitter {
           verified.needsRepair ||
           !same(verified.configPath, this.store.apoDir)
         ) {
-          throw new Error(
-            `Equalizer APO installation could not be verified for "${strip.physicalName}".`
-          )
+          throw new Error(this.t('controller.installNotVerified', { name: strip.physicalName }))
         }
       }
       return { ok: true }
@@ -215,7 +230,7 @@ export class Controller extends EventEmitter {
     const targets = this.strips.filter((s) => s.physicalId)
     if (targets.length === 0) return { total: 0, applied: 0, failed: 0 }
 
-    this.emit('message', `Applying effects to ${targets.length} device${targets.length === 1 ? '' : 's'}...`)
+    this.emit('message', this.t('controller.applyProgress', { count: targets.length }))
     let applied = 0
     let failed = 0
     for (const s of targets) {
@@ -223,14 +238,16 @@ export class Controller extends EventEmitter {
       if (r.ok) applied++
       else {
         failed++
-        this.emit('message', `"${s.name}": ${r.error}`)
+        this.emit('message', this.t('controller.errorWithStrip', { name: s.name, error: r.error ?? '' }))
       }
     }
     this.emit(
       'message',
       failed === 0
-        ? `Effects applied to ${applied === 1 ? 'the device' : `all ${applied} devices`}.`
-        : `${applied} of ${targets.length} devices updated, ${failed} failed.`
+        ? applied === 1
+          ? this.t('controller.applyDoneOne')
+          : this.t('controller.applyDoneAll', { count: applied })
+        : this.t('controller.applyPartial', { applied, total: targets.length, failed })
     )
     return { total: targets.length, applied, failed }
   }
@@ -246,7 +263,7 @@ export class Controller extends EventEmitter {
     for (const s of this.strips) {
       if (!s.physicalId) continue
       const l = await this.listen(s)
-      if (!l.ok) this.emit('message', `"${s.name}": ${l.error}`)
+      if (!l.ok) this.emit('message', this.t('controller.errorWithStrip', { name: s.name, error: l.error ?? '' }))
     }
   }
 
@@ -269,10 +286,15 @@ export class Controller extends EventEmitter {
   private async restartListen(stripId: string): Promise<void> {
     const s = this.strips.find((x) => x.id === stripId)
     if (!s) return
-    this.emit('message', `An audio device of "${s.name}" changed, reconnecting...`)
+    this.emit('message', this.t('controller.deviceChanged', { name: s.name }))
     await new Promise((r) => setTimeout(r, 1500))
     const r = await this.listen(s)
-    this.emit('message', r.ok ? `"${s.name}" reconnected.` : `"${s.name}": ${r.error}`)
+    this.emit(
+      'message',
+      r.ok
+        ? this.t('controller.reconnected', { name: s.name })
+        : this.t('controller.errorWithStrip', { name: s.name, error: r.error ?? '' })
+    )
   }
 
   dispose(): void {

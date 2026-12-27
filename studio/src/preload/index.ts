@@ -22,6 +22,7 @@ const api: StudioApi = {
   deletePreset: (n) => ipcRenderer.invoke('preset:delete', n),
   getAutoStart: () => ipcRenderer.invoke('autostart:get'),
   setAutoStart: (on) => ipcRenderer.invoke('autostart:set', on),
+  setLanguage: (language) => ipcRenderer.invoke('language:set', language),
   openDataFolder: () => ipcRenderer.invoke('data:open'),
   loadPreset: (n) => ipcRenderer.invoke('preset:load', n),
   pickFile: (k) => ipcRenderer.invoke('pickFile', k),

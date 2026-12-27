@@ -2,6 +2,7 @@ import { BrowserWindow, Menu, app, dialog, ipcMain, shell } from 'electron'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppState, PanelRequest, Strip } from '../shared/types'
+import { isLanguage, translate } from '../shared/i18n'
 import { Controller } from './controller'
 import type { Engine } from './engine/Engine'
 import { MockEngine } from './engine/MockEngine'
@@ -97,6 +98,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   const store = new Store(dataDir)
   controller = new Controller(createEngine(), store)
+  controller.setLanguage(store.loadLanguage())
 
   // --demo: fill an empty data directory with sample strips
   if (flag('demo') && store.load().strips.length === 0) store.save(demoState())
@@ -115,6 +117,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('autostart:set', (_e, on: boolean) => {
     app.setLoginItemSettings({ openAtLogin: on === true })
     return app.getLoginItemSettings().openAtLogin
+  })
+  ipcMain.handle('language:set', (_e, language: unknown) => {
+    if (!isLanguage(language)) return
+    controller.setLanguage(language)
+    store.saveLanguage(language)
   })
   ipcMain.handle('data:open', async () => {
     await shell.openPath(dataDir)
@@ -155,10 +162,11 @@ app.whenReady().then(async () => {
     return pluginCache
   })
   ipcMain.handle('pickFile', async (_e, kind: 'ir' | 'vst') => {
+    const name = translate(controller.getLanguage(), kind === 'ir' ? 'dialog.impulseResponse' : 'dialog.vstPlugin')
     const filters =
       kind === 'ir'
-        ? [{ name: 'Impulse response', extensions: ['wav', 'flac', 'ogg', 'aif', 'aiff'] }]
-        : [{ name: 'VST plug-in', extensions: ['vst3', 'dll'] }]
+        ? [{ name, extensions: ['wav', 'flac', 'ogg', 'aif', 'aiff'] }]
+        : [{ name, extensions: ['vst3', 'dll'] }]
     const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters })
     return r.canceled ? null : r.filePaths[0]
   })

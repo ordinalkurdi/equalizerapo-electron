@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react'
 import type { Band } from '../../../shared/types'
 import { filterHasGain } from '../../../shared/effects'
 import { graphicResponse, logSpace, peqResponse } from '../../../shared/dsp'
+import { useT } from '../i18n'
 
 const W = 388
 const H = 170
@@ -58,6 +59,7 @@ export function PeqGraph(props: {
   onSelect: (i: number) => void
   onChange: (i: number, patch: Partial<Band>) => void
 }): ReactElement {
+  const { t } = useT()
   const { bands } = props
   const svg = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<number | null>(null)
@@ -102,7 +104,14 @@ export function PeqGraph(props: {
             }}
             onWheel={(e) => props.onChange(i, { q: Math.round(clamp(b.q * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 0.1, 30) * 100) / 100 })}
           >
-            <title>{`${b.type} ${b.freq} Hz  ${b.gain} dB  Q ${b.q}\nDrag to move, wheel = Q`}</title>
+            <title>
+              {t('graph.nodeTitle', {
+                type: t(`filter.${b.type}`),
+                freq: b.freq,
+                gain: b.gain,
+                q: b.q
+              })}
+            </title>
           </circle>
         ) : null
       )}

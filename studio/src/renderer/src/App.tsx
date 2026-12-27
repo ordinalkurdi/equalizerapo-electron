@@ -7,10 +7,12 @@ import type { VstPlugin } from '../../shared/plugins'
 import { setLevels } from './levelStore'
 import { FlRightPanel } from './components/FlRightPanel'
 import { FlStrip } from './components/FlStrip'
+import { useT } from './i18n'
 
 const uid = (): string => Math.random().toString(36).slice(2, 10)
 
 export function App(): ReactElement {
+  const { t } = useT()
   const [state, setState] = useState<AppState | null>(null)
   const [devices, setDevices] = useState<PhysicalDevice[]>([])
   const [asioDrivers, setAsioDrivers] = useState<string[]>([])
@@ -92,7 +94,7 @@ export function App(): ReactElement {
 
   // ---- actions -----------------------------------------------------------------------------------------
   const addStrip = (): void => {
-    const s = newStrip(strips.length, uid())
+    const s = { ...newStrip(strips.length, uid()), name: t('app.insertName', { n: strips.length + 1 }) }
     setState({ strips: [...strips, s], selected: s.id })
   }
 
@@ -109,7 +111,7 @@ export function App(): ReactElement {
     const n = name.trim()
     patchStrip(s.id, n
       ? { name: n, customName: true }
-      : { customName: false, name: s.physicalName || `Insert ${strips.indexOf(s) + 1}` })
+      : { customName: false, name: s.physicalName || t('app.insertName', { n: strips.indexOf(s) + 1 }) })
   }
 
   /** choosing a device applies the strip's effects to it (Equalizer APO is installed on the device on first use) */
@@ -121,7 +123,7 @@ export function App(): ReactElement {
       kind: dev?.kind ?? s.kind,
       listenId: '',
       listenName: '',
-      name: s.customName ? s.name : dev ? dev.name : `Insert ${strips.indexOf(s) + 1}`
+      name: s.customName ? s.name : dev ? dev.name : t('app.insertName', { n: strips.indexOf(s) + 1 })
     }
     const nextState: AppState = { strips: strips.map((x) => (x.id === s.id ? next : x)), selected: state!.selected }
     setState(nextState)
@@ -134,10 +136,10 @@ export function App(): ReactElement {
     const r = await window.studio.assign(next)
     if (r.ok) {
       setHint('')
-      flash(`Effects are active on "${next.physicalName}". Applications that use it hear them (restart a running app once).`)
+      flash(t('app.flashActiveOn', { name: next.physicalName }))
     } else {
-      setHint(`Could not apply the effects: ${r.error}`)
-      flash(r.error ?? 'Could not apply the effects')
+      setHint(t('app.hintCouldNotApply', { error: r.error ?? '' }))
+      flash(r.error ?? t('app.flashCouldNotApply'))
     }
   }
 
@@ -152,10 +154,10 @@ export function App(): ReactElement {
       const r = await window.studio.assign(latest)
       if (r.ok) {
         setHint('')
-        flash(`Applied to "${latest.physicalName}" through Equalizer APO.`)
+        flash(t('app.flashAppliedTo', { name: latest.physicalName }))
       } else {
-        setHint(`Could not apply the effects: ${r.error}`)
-        flash(r.error ?? 'Could not apply the effects')
+        setHint(t('app.hintCouldNotApply', { error: r.error ?? '' }))
+        flash(r.error ?? t('app.flashCouldNotApply'))
       }
     } finally {
       setApplying(false)
@@ -171,9 +173,9 @@ export function App(): ReactElement {
     await window.studio.saveState(nextState)
     const r = await window.studio.listen(next)
     if (!r.ok) {
-      flash(r.error ?? 'Could not start listening')
+      flash(r.error ?? t('app.flashCouldNotListen'))
       patchStrip(s.id, { listenId: '', listenName: '' })
-    } else if (dev) flash(`Listening to "${s.name}" on "${dev.name}"${asio ? ' (ASIO)' : ''}.`)
+    } else if (dev) flash(t('app.flashListening', { name: s.name, output: dev.name, asio: asio ? t('app.flashListeningAsio') : '' }))
   }
 
   const openPanel = async (s: Strip, slotIndex: number): Promise<void> => {
@@ -192,7 +194,7 @@ export function App(): ReactElement {
       })
       setOpenPanels((cur) => new Set(cur).add(`${s.id}:${slot.uid}`))
     } catch (e) {
-      flash(`Plug-in panel: ${(e as Error).message}`)
+      flash(t('app.flashPanelError', { error: (e as Error).message }))
     }
   }
 
@@ -213,31 +215,31 @@ export function App(): ReactElement {
     if (await window.studio.savePreset(name, selected)) {
       patchStrip(selected.id, { preset: name.trim() })
       setPresets(await window.studio.presets())
-      flash(`Preset "${name.trim()}" saved.`)
+      flash(t('app.flashPresetSaved', { name: name.trim() }))
     }
   }
 
-  if (!state) return <div className="loading">Loading...</div>
+  if (!state) return <div className="loading">{t('app.loading')}</div>
 
   const virtualHint =
     hint ||
     (selected?.physicalId
       ? devices.length > 0 && !devices.some((d) => d.id === selected.physicalId)
-        ? `"${selected.physicalName}" is not connected. Its effects stay installed; plug the device in again and they come back.`
-        : `Effects are applied to "${selected.physicalName}" through the Windows APO, like in Equalizer APO. Every app that ${selected.kind === 'input' ? 'records from' : 'plays to'} it is affected.`
-      : 'Choose a playback device or a microphone to apply the effects to.')
+        ? t('app.hintNotConnected', { name: selected.physicalName })
+        : t(selected.kind === 'input' ? 'app.hintAppliedInput' : 'app.hintAppliedOutput', { name: selected.physicalName })
+      : t('app.hintChooseDevice'))
 
   return (
     <div className="app">
       <div className="main">
         <section className="fl-left">
           <div className="fl-topbar">
-            <button className="fl-appicon" title="Equalizer APO Studio" />
-            <button className="fl-savepreset" title="Settings" onClick={() => setSettingsOpen(true)}>
-              ⚙ Settings
+            <button className="fl-appicon" title={t('app.title')} />
+            <button className="fl-savepreset" title={t('common.settings')} onClick={() => setSettingsOpen(true)}>
+              {t('app.settingsButton')}
             </button>
-            <button className="fl-savepreset danger" disabled={!selected} title="Delete the selected strip" onClick={() => selected && (confirmDelete === selected.id ? (setConfirmDelete(''), void deleteStrip(selected.id)) : setConfirmDelete(selected.id))}>
-              {selected && confirmDelete === selected.id ? 'Really?' : 'Delete strip'}
+            <button className="fl-savepreset danger" disabled={!selected} title={t('app.deleteStripTitle')} onClick={() => selected && (confirmDelete === selected.id ? (setConfirmDelete(''), void deleteStrip(selected.id)) : setConfirmDelete(selected.id))}>
+              {selected && confirmDelete === selected.id ? t('app.deleteStripConfirm') : t('app.deleteStrip')}
             </button>
           </div>
 
@@ -253,7 +255,7 @@ export function App(): ReactElement {
                 onRename={(n) => renameStrip(s, n)}
               />
             ))}
-            <button className="fl-plus-side" onClick={addStrip} title="Add a strip">
+            <button className="fl-plus-side" onClick={addStrip} title={t('app.addStripTitle')}>
               +
             </button>
           </div>
@@ -280,10 +282,10 @@ export function App(): ReactElement {
                 <select
                   disabled={!selected}
                   value={selected?.preset ?? ''}
-                  title="Preset of the selected strip"
+                  title={t('app.presetTitle')}
                   onChange={(e) => selected && e.target.value && void applyPreset(selected, e.target.value)}
                 >
-                  <option value="">{presets.length ? '(preset)' : '(no presets yet)'}</option>
+                  <option value="">{presets.length ? t('app.presetNone') : t('app.presetNoPresets')}</option>
                   {presets.map((n) => (
                     <option key={n} value={n}>
                       {n}
@@ -291,16 +293,16 @@ export function App(): ReactElement {
                   ))}
                 </select>
               </div>
-              <button className="fl-savepreset" disabled={!selected} title="Save the effects of this strip as a preset" onClick={() => selected && setSaveName(selected.preset || '')}>
-                Save
+              <button className="fl-savepreset" disabled={!selected} title={t('app.savePresetTitle')} onClick={() => selected && setSaveName(selected.preset || '')}>
+                {t('common.save')}
               </button>
               <button
                 className="fl-savepreset danger"
                 disabled={!selected?.preset}
-                title="Delete the chosen preset (the effects stay on the strip)"
+                title={t('app.removePresetTitle')}
                 onClick={() => selected?.preset && (confirmPreset === selected.preset ? void deletePreset(selected.preset) : setConfirmPreset(selected.preset))}
               >
-                {selected?.preset && confirmPreset === selected.preset ? 'Really?' : 'Remove'}
+                {selected?.preset && confirmPreset === selected.preset ? t('app.deleteStripConfirm') : t('app.remove')}
               </button>
             </div>
           }
@@ -322,7 +324,7 @@ export function App(): ReactElement {
       </div>
 
       <footer className="statusbar">
-        <span className="msg">{message || 'Click + to add a strip, then pick the device on the right.'}</span>
+        <span className="msg">{message || t('app.statusDefault')}</span>
         {settingsOpen && (
           <Settings
             autoApply={state.autoApplyOnStart !== false}
@@ -330,15 +332,15 @@ export function App(): ReactElement {
             onClose={() => setSettingsOpen(false)}
           />
         )}
-        <label className="autoapply" title="Apply every strip to its device through Equalizer APO when the app starts">
+        <label className="autoapply" title={t('app.autoApplyTitle')}>
           <input
             type="checkbox"
             checked={state.autoApplyOnStart !== false}
             onChange={(e) => setState((cur) => (cur ? { ...cur, autoApplyOnStart: e.target.checked } : cur))}
           />
-          Auto-apply on start
+          {t('app.autoApply')}
         </label>
-        <span className={`chip${status?.message ? ' warn' : ''}`}>{status ? (status.engine === 'mock' ? 'Demo engine (no audio)' : status.message) : ''}</span>
+        <span className={`chip${status?.message ? ' warn' : ''}`}>{status ? (status.engine === 'mock' ? t('app.demoEngine') : status.message) : ''}</span>
       </footer>
 
       {saveName !== null && (
@@ -352,14 +354,14 @@ export function App(): ReactElement {
               setSaveName(null)
             }}
           >
-            <div>Save the effects of this strip as a preset</div>
-            <input autoFocus value={saveName} placeholder="Preset name" onChange={(e) => setSaveName(e.target.value)} />
+            <div>{t('app.modalSaveTitle')}</div>
+            <input autoFocus value={saveName} placeholder={t('app.modalPresetName')} onChange={(e) => setSaveName(e.target.value)} />
             <div className="dialog-buttons">
               <button type="button" className="btn" onClick={() => setSaveName(null)}>
-                Cancel
+                {t('common.cancel')}
               </button>
               <button type="submit" className="btn primary">
-                Save
+                {t('common.save')}
               </button>
             </div>
           </form>

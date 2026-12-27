@@ -4,6 +4,7 @@ import type { AppState, Strip } from '../shared/types'
 import { SLOT_COUNT } from '../shared/types'
 import { emptySlot, newStrip, newUid, withUids } from '../shared/effects'
 import { stripToConfig } from '../shared/configWriter'
+import { DEFAULT_LANGUAGE, isLanguage, type Language } from '../shared/i18n'
 
 const safeName = (n: string): string => n.replace(/[\\/:*?"<>|]/g, '').trim()
 
@@ -41,6 +42,20 @@ export class Store {
   /** folder that the APO (microphones) reads: config.txt + the per-strip configs it includes */
   get apoDir(): string {
     return join(this.dir, 'apo')
+  }
+
+  /** UI language, kept outside studio.json so the renderer state stays small and independent of it */
+  loadLanguage(): Language {
+    try {
+      const value = readFileSync(join(this.dir, 'language.txt'), 'utf8').trim()
+      return isLanguage(value) ? value : DEFAULT_LANGUAGE
+    } catch {
+      return DEFAULT_LANGUAGE
+    }
+  }
+
+  saveLanguage(language: Language): void {
+    if (isLanguage(language)) atomicWrite(join(this.dir, 'language.txt'), language)
   }
 
   /** every strip config lives below apoDir so that the APO's file watcher sees each change */

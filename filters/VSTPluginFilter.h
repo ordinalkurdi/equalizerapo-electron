@@ -42,7 +42,8 @@ public:
 
 private:
 	void cleanup();
-	void processInternal(double** output, double** input, unsigned frameCount);
+	void processInternal(double** output, double** input, unsigned frameCount, unsigned offset);
+	unsigned processBlockFrames = 0; // upper bound for one process call into the plug-in
 
 	std::shared_ptr<VSTPluginLibrary> library;
 	std::wstring libPath;

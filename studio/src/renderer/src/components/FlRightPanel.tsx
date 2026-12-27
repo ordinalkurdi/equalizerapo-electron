@@ -6,6 +6,7 @@ import { stripToConfig } from '../../../shared/configWriter'
 import type { VstPlugin } from '../../../shared/plugins'
 import { Icon } from './Icons'
 import { SlotRow } from './SlotRow'
+import { useT } from '../i18n'
 
 interface Props {
   strip: Strip | null
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export function FlRightPanel(p: Props): ReactElement {
+  const { t } = useT()
   const { strip } = p
   const [open, setOpen] = useState<number | null>(null)
   const lastListen = useRef('')
@@ -56,15 +58,15 @@ export function FlRightPanel(p: Props): ReactElement {
   return (
     <aside className="fl-right">
       <div className="fl-titlebar">
-        <span className="fl-title">{strip ? `Mixer - ${strip.name}` : 'Mixer'}</span>
+        <span className="fl-title">{strip ? t('mixer.titleWith', { name: strip.name }) : t('mixer.title')}</span>
         <div className="fl-wc">
-          <button onClick={() => win('minimize')} title="Minimize">
+          <button onClick={() => win('minimize')} title={t('mixer.minimize')}>
             <Icon name="min" size={11} />
           </button>
-          <button onClick={() => win('maximize')} title="Maximize">
+          <button onClick={() => win('maximize')} title={t('mixer.maximize')}>
             <Icon name="max" size={11} />
           </button>
-          <button className="close" onClick={() => win('close')} title="Close">
+          <button className="close" onClick={() => win('close')} title={t('mixer.close')}>
             <Icon name="close" size={11} />
           </button>
         </div>
@@ -79,21 +81,23 @@ export function FlRightPanel(p: Props): ReactElement {
             disabled={!strip}
             value={strip?.physicalId ?? ''}
             onChange={(e) => p.onChooseDevice(p.devices.find((d) => d.id === e.target.value) ?? null)}
-            title="Choose the device the effects are applied to (a playback device or a microphone)"
+            title={t('mixer.deviceTitle')}
           >
-            <option value="">(none)</option>
+            <option value="">{t('mixer.none')}</option>
             {strip?.physicalId && p.devices.length > 0 && !p.devices.some((d) => d.id === strip.physicalId) && (
               // the strip's device is unplugged: keep showing it instead of falling back to "(none)"
-              <option value={strip.physicalId}>{strip.physicalName || 'Device'} (not connected)</option>
+              <option value={strip.physicalId}>
+                {t('mixer.notConnected', { name: strip.physicalName || t('mixer.deviceFallback') })}
+              </option>
             )}
-            <optgroup label="Playback devices">
+            <optgroup label={t('mixer.playbackDevices')}>
               {outputs.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
                 </option>
               ))}
             </optgroup>
-            <optgroup label="Microphones">
+            <optgroup label={t('mixer.microphones')}>
               {inputs.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -108,9 +112,9 @@ export function FlRightPanel(p: Props): ReactElement {
           className={`fl-applybtn${p.applying ? ' busy' : ''}`}
           disabled={!strip || !strip.physicalId || p.applying}
           onClick={p.onApply}
-          title="Write these effects to Equalizer APO now (installs or repairs the APO on the device if needed)"
+          title={t('mixer.applyTitle')}
         >
-          {p.applying ? 'Applying...' : 'Apply to APO'}
+          {p.applying ? t('mixer.applying') : t('mixer.apply')}
         </button>
       </div>
       <div className="fl-hint">{p.hint}</div>
@@ -159,16 +163,16 @@ export function FlRightPanel(p: Props): ReactElement {
         ))}
         {strip && (
           <button className="fl-addslot" disabled={strip.slots.length >= 32} onClick={p.onAddSlot}>
-            + Add slot
+            {t('mixer.addSlot')}
           </button>
         )}
       </div>
 
-      <div className="fl-listen-label">Listen</div>
+      <div className="fl-listen-label">{t('mixer.listen')}</div>
       <div className="fl-bottomrow">
         <button
           className={`fl-roundbtn big${strip?.listenId ? ' on' : ''}`}
-          title={strip?.listenId ? 'Stop listening' : 'Listen to this device'}
+          title={strip?.listenId ? t('mixer.listenStop') : t('mixer.listenStart')}
           disabled={!strip || !strip.physicalId}
           onClick={() => {
             if (!strip) return
@@ -189,11 +193,7 @@ export function FlRightPanel(p: Props): ReactElement {
           role="switch"
           aria-checked={asio}
           disabled={!strip || !strip.physicalId}
-          title={
-            asio
-              ? 'ASIO: the sound is played directly on an ASIO driver (click for a normal Windows output)'
-              : 'Click to listen directly on an ASIO driver instead of a Windows output'
-          }
+          title={asio ? t('mixer.asioOnTitle') : t('mixer.asioOffTitle')}
           onClick={() => {
             if (!strip) return
             lastListen.current = ''
@@ -208,13 +208,9 @@ export function FlRightPanel(p: Props): ReactElement {
             disabled={!strip || !strip.physicalId || (asio && p.asioDrivers.length === 0)}
             value={strip?.listenId ?? ''}
             onChange={(e) => p.onChooseListen(listenChoices.find((d) => d.id === e.target.value) ?? null, asio)}
-            title={
-              asio
-                ? 'Play the sound of this device with its effects directly on an ASIO driver'
-                : 'Play the sound of this device with its effects on an output of your choice, to listen to it'
-            }
+            title={asio ? t('mixer.listenSelectAsioTitle') : t('mixer.listenSelectTitle')}
           >
-            <option value="">{asio && p.asioDrivers.length === 0 ? '(no ASIO driver found)' : '(off)'}</option>
+            <option value="">{asio && p.asioDrivers.length === 0 ? t('mixer.noAsio') : t('mixer.off')}</option>
             {listenChoices
               .filter((d) => !(!asio && strip?.kind === 'output' && d.id === strip.physicalId))
               .map((d) => (
@@ -227,7 +223,7 @@ export function FlRightPanel(p: Props): ReactElement {
       </div>
 
       <div className="fl-listenvol">
-        <span>Volume</span>
+        <span>{t('mixer.volume')}</span>
         <input
           type="range"
           min={-60}
@@ -235,15 +231,15 @@ export function FlRightPanel(p: Props): ReactElement {
           step={0.5}
           disabled={!strip?.listenId}
           value={listenVol}
-          title="Volume of the Listen output (double-click = 0 dB). The effects and what applications hear are not changed."
+          title={t('mixer.listenVolumeTitle')}
           onChange={(e) => p.onListenVolume(+e.target.value)}
           onDoubleClick={() => p.onListenVolume(0)}
         />
-        <span className="fl-listenvolval">{listenVol <= -60 ? 'mute' : `${listenVol > 0 ? '+' : ''}${listenVol.toFixed(1)} dB`}</span>
+        <span className="fl-listenvolval">{listenVol <= -60 ? t('mixer.mute') : `${listenVol > 0 ? '+' : ''}${listenVol.toFixed(1)} dB`}</span>
       </div>
 
       <button className="fl-configbtn" disabled={!strip} onClick={() => setShowConfig(!showConfig)}>
-        {showConfig ? 'Hide config.txt' : 'Show config.txt'}
+        {showConfig ? t('mixer.hideConfig') : t('mixer.showConfig')}
       </button>
       {showConfig && strip && <pre className="fl-config">{stripToConfig(strip)}</pre>}
     </aside>
